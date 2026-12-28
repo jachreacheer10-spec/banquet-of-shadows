@@ -149,7 +149,7 @@ export class GameRoom {
       silencedAccomplice: false,
       detectiveCharges: 0,
       lucasUsed: false,
-      laylaLastJumpRound: -10,
+      nathanLastJumpRound: -10,
       brunoCheckedRooms: [],
       privateLogs: []
     };
@@ -168,7 +168,7 @@ export class GameRoom {
     if (this.players.length >= 8) {
       throw new Error('الغرفة مكتملة (الحد الأقصى 8 لاعبين).');
     }
-    const botNames = ['جوليان بونديك', 'إيثان هانتر', 'القبطان سبارك', 'سكارليت هارلو', 'برونو واينر', 'ناتاشا رومان', 'هيلينا غرين'];
+    const botNames = ['جوليان بونديك', 'إيثان هانتر', 'القبطان سبارك', 'أوليفر كوينت', 'برونو واينر', 'لوكاس فينش', 'هاري هودون'];
     const used = new Set(this.players.map((p) => p.name));
     const chosen = botNames.find((n) => !used.has(n)) || `بوت ${this.botCounter++}`;
     return this.addPlayer(chosen, { isBot: true });
@@ -303,7 +303,7 @@ export class GameRoom {
       p.silencedAccomplice = false;
       p.detectiveCharges = p.role === 'detective' ? 2 : 0;
       p.lucasUsed = false;
-      p.laylaLastJumpRound = -10;
+      p.nathanLastJumpRound = -10;
       p.brunoCheckedRooms = [];
       p.privateLogs = [];
       p.alibi = alibis[idx % alibis.length];
@@ -312,7 +312,7 @@ export class GameRoom {
         ? guestRooms[Math.floor(Math.random() * guestRooms.length)]
         : null;
 
-      const startCards = p.characterId === 'victoria' ? 5 : 4;
+      const startCards = p.characterId === 'sebastian' ? 5 : 4;
       for (let c = 0; c < startCards; c++) {
         this.drawCard(p);
       }
@@ -341,8 +341,8 @@ export class GameRoom {
           `أنت ضيف بريء. سرك الخاص: ${p.alibi} (هدفك الجانبي: زر "${ROOM_MAP[p.objectiveRoom].name}" لسحب ورقة إضافية).`
         );
       }
-      // قدرة حافظة أسرار الظلال
-      if (p.characterId === 'nada') {
+      // قدرة حافظ أسرار الظلال
+      if (p.characterId === 'damon') {
         const safeRoom = spawnRooms.find((rId) => rId !== this.sealRoom);
         if (safeRoom) {
           this.addPrivateLog(p, `بصفتك ${CHARACTER_MAP[p.characterId].name}: "${ROOM_MAP[safeRoom].name}" خالية تماماً من الختم!`);
@@ -393,8 +393,8 @@ export class GameRoom {
     if (!isArthur && this.isRoomLocked(player.room)) {
       return [];
     }
-    // التاجرة ليلى تستطيع القفز لأي غرفة غير مقفلة مرة كل جولتين
-    if (player.characterId === 'layla' && this.round - player.laylaLastJumpRound >= 2) {
+    // ناثان دريكر يستطيع القفز لأي غرفة غير مقفلة مرة كل جولتين
+    if (player.characterId === 'nathan' && this.round - player.nathanLastJumpRound >= 2) {
       return ROOMS
         .filter((r) => r.id !== player.room && (isArthur || !this.isRoomLocked(r.id)))
         .map((r) => r.id);
@@ -472,9 +472,9 @@ export class GameRoom {
       );
     }
 
-    // تسجيل قفزة ليلى إذا لم تكن غرفة مجاورة ولم تكن عبر ورقة
-    if (!viaCard && player.characterId === 'layla' && !ROOM_MAP[prevRoom].neighbors.includes(targetRoomId)) {
-      player.laylaLastJumpRound = this.round;
+    // تسجيل قفزة ناثان إذا لم تكن غرفة مجاورة ولم تكن عبر ورقة
+    if (!viaCard && player.characterId === 'nathan' && !ROOM_MAP[prevRoom].neighbors.includes(targetRoomId)) {
+      player.nathanLastJumpRound = this.round;
     }
   }
 

@@ -77,10 +77,10 @@ export const ROOM_MAP = Object.fromEntries(ROOMS.map((r) => [r.id, r]));
 
 export const CHARACTERS = [
   {
-    id: 'victoria',
-    name: 'سيليست أدلر',
-    title: 'سيدة المرايا والألغاز',
-    ability: 'تبدأ اللعبة بـ 5 أوراق بدلاً من 4.',
+    id: 'sebastian',
+    name: 'اللورد سيباستيان كين',
+    title: 'سيد المرايا والأوراق',
+    ability: 'يبدأ اللعبة بـ 5 أوراق بدلاً من 4.',
     color: '#d4af37',
     icon: '👑'
   },
@@ -109,10 +109,10 @@ export const CHARACTERS = [
     icon: '🕵️'
   },
   {
-    id: 'layla',
-    name: 'ليانا كروفورد',
-    title: 'مقتحمة الممرات',
-    ability: 'مرة كل جولتين، يمكنها التحرك في خطوتها المجانية إلى أي غرفة.',
+    id: 'nathan',
+    name: 'ناثان دريكر',
+    title: 'مقتحم الممرات',
+    ability: 'مرة كل جولتين، يمكنه التحرك في خطوته المجانية إلى أي غرفة.',
     color: '#f4a261',
     icon: '🧭'
   },
@@ -133,12 +133,12 @@ export const CHARACTERS = [
     icon: '🌹'
   },
   {
-    id: 'nada',
-    name: 'ميدنايت أداما',
-    title: 'حافظة أسرار الظلال',
-    ability: 'في بداية الجولة 1، تعرف سراً اسم غرفة واحدة خالية من الختم.',
+    id: 'damon',
+    name: 'داميان غراي',
+    title: 'حافظ أسرار الظلال',
+    ability: 'في بداية الجولة 1، يعرف سراً اسم غرفة واحدة خالية من الختم.',
     color: '#8ecae6',
-    icon: '🕷️'
+    icon: '🗝️'
   }
 ];
 

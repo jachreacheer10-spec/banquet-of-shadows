@@ -26,13 +26,13 @@
     "mass_search": "/assets/cards/art/mass_search.webp"
   },
   "characters": {
-    "victoria": { "portrait": null, "token": null },
+    "sebastian": { "portrait": null, "token": null },
     "arthur": { "portrait": null, "token": null },
     "salim": { "portrait": null, "token": null },
     "lucas": { "portrait": null, "token": null },
-    "layla": { "portrait": null, "token": null },
+    "nathan": { "portrait": null, "token": null },
     "bruno": { "portrait": null, "token": null },
     "rami": { "portrait": null, "token": null },
-    "nada": { "portrait": null, "token": null }
+    "damon": { "portrait": null, "token": null }
   }
 }
