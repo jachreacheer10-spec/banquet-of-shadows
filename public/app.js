@@ -379,7 +379,7 @@ function renderBoard(g, isMyTurn) {
       if (drawn.has(key)) continue;
       drawn.add(key);
       const n = getRoom(nId);
-      linesHtml += `<line x1="${r.x}" y1="${r.y}" x2="${n.x}" y2="${n.y}" stroke="rgba(228,190,90,0.28)" stroke-width="0.6" stroke-dasharray="1.5,1.2" />`;
+      linesHtml += `<line x1="${r.x}" y1="${r.y}" x2="${n.x}" y2="${n.y}" stroke="#1a1612" stroke-width="0.75" stroke-dasharray="1.8,1.1" stroke-opacity="0.75" />`;
     }
   }
   svg.innerHTML = linesHtml;
@@ -472,7 +472,7 @@ function renderRolePanel(g) {
   $('my-role-card').innerHTML = `
     <span class="role-badge ${info.cls}">${info.title}</span>
     <p class="role-desc">${missionText}</p>
-    <p class="role-desc" style="margin-top:6px; color:var(--gold)">
+    <p class="role-desc role-ability-line">
       ${char.icon} <strong>${esc(char.name)}:</strong> ${esc(char.ability)}
     </p>
   `;
