@@ -276,6 +276,15 @@ export const CARD_DEFINITIONS = [
     icon: '🔄',
     description: 'يعكس اتجاه الأدوار، ويجبر اللاعب التالي على كشف ورقة من يده.'
   },
+  {
+    id: 'forge_record',
+    name: 'تزوير السجل',
+    category: 'purple',
+    count: 3,
+    targetType: 'none',
+    icon: '🖋️',
+    description: 'تضليل خفي: ورقة الدليل أو التحقيق التالية في المأدبة ستعطي معلومة مزيفة!'
+  },
 
   // الفئة الحمراء: المواجهة والاتهام (6 ورقات)
   {

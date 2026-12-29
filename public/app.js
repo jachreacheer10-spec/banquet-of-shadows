@@ -12,13 +12,16 @@ const state = {
   inspectMode: false,
   soundEnabled: true,
   lastBlackoutShown: 0,
-  lastTurnPlayedSound: null
+  lastTurnPlayedSound: null,
+  replayTimer: null,
+  lastReplayKey: null
 };
 
 const ROLE_LABELS = {
   thief: { title: 'اللص الرئيسي 🗡️', cls: 'role-thief' },
   accomplice: { title: 'شريك الظل 🎭', cls: 'role-accomplice' },
   detective: { title: 'المحقق السري 🔎', cls: 'role-detective' },
+  jester: { title: 'المُضَلِّل 🃏', cls: 'role-jester' },
   guest: { title: 'ضيف نبيل 👑', cls: 'role-guest' }
 };
 
@@ -463,6 +466,8 @@ function renderRolePanel(g) {
     missionText = `اللص الرئيسي هو <strong>${esc(thief?.name || '')}</strong>. ساعده على تضليل النبلاء!`;
   } else if (me.role === 'detective') {
     missionText = `استخدم قدرتك السرية وأوراق الأدلة لفضح اللص الرئيسي والتصويت ضدّه.`;
+  } else if (me.role === 'jester') {
+    missionText = `أنت <strong>المُضَلِّل</strong>! تصرّف بريبة لتجعلهم يصوّتون ضدك خطأً — إذا أُدنت تفوز وحدك فوراً!`;
   } else {
     missionText = me.objectiveDone
       ? `تمت مهمتك الجانبية! ساعد الغرفة في كشف اللص.`
@@ -652,9 +657,13 @@ function renderOverlays(g) {
   // نهاية اللعبة
   const endOverlay = $('gameover-overlay');
   if (g.phase === 'ended' && g.winner) {
-    const guestsWon = g.winner.team === 'guests';
-    $('gameover-badge').textContent = guestsWon ? '👑⚖️' : '🌑🗡️';
-    $('gameover-title').textContent = guestsWon ? 'انتصر الضيوف والمحقق!' : 'انتصر اللص وفريق الظلال!';
+    const team = g.winner.team;
+    $('gameover-badge').textContent = team === 'guests' ? '👑⚖️' : team === 'jester' ? '🎭🃏' : '🌑🗡️';
+    $('gameover-title').textContent = team === 'guests'
+      ? 'انتصر الضيوف والمحقق!'
+      : team === 'jester'
+        ? 'انتصر المُضَلِّل وحده!'
+        : 'انتصر اللص وفريق الظلال!';
     $('gameover-reason').textContent = g.winner.reason;
 
     const origRoom = g.sealInfo.originalRoom ? getRoom(g.sealInfo.originalRoom)?.name : 'غير معروف';
@@ -666,13 +675,96 @@ function renderOverlays(g) {
       }).join('')}
     `;
 
+    const replayKey = `${g.code}_${g.round}_${g.timeline?.length || 0}`;
+    if (state.lastReplayKey !== replayKey) {
+      state.lastReplayKey = replayKey;
+      startMysteryReplay(g);
+    }
+
     const isHost = g.hostId === state.session.playerId;
     $('btn-back-lobby').classList.toggle('hidden', !isHost);
     $('gameover-wait-host').classList.toggle('hidden', isHost);
     endOverlay.classList.remove('hidden');
   } else {
+    if (state.replayTimer) {
+      clearInterval(state.replayTimer);
+      state.replayTimer = null;
+    }
+    state.lastReplayKey = null;
     endOverlay.classList.add('hidden');
   }
+}
+
+function startMysteryReplay(g) {
+  if (state.replayTimer) {
+    clearInterval(state.replayTimer);
+    state.replayTimer = null;
+  }
+  const events = g.timeline || [];
+  const roomsEl = $('replay-rooms');
+  const tokensEl = $('replay-tokens');
+  const svgEl = $('replay-svg');
+  const captionEl = $('replay-caption');
+
+  roomsEl.innerHTML = state.catalog.rooms
+    .map((r) => `<div class="replay-room-label" style="left:${r.x}%; top:${r.y}%">${r.icon} ${esc(r.name)}</div>`)
+    .join('');
+
+  const positions = Object.fromEntries(g.players.map((p) => [p.id, 'grand_hall']));
+  const thief = g.players.find((p) => p.revealedRole === 'thief');
+  const thiefTrail = [{ x: getRoom('grand_hall').x, y: getRoom('grand_hall').y }];
+
+  tokensEl.innerHTML = g.players
+    .map((p) => {
+      const char = getChar(p.characterId);
+      const custom = state.assets?.characters?.[p.characterId]?.portrait;
+      const isThief = thief && p.id === thief.id;
+      return `<div id="rep-tok-${p.id}" class="replay-token ${isThief ? 'is-thief' : ''}" style="left:50%; top:52%" title="${esc(p.name)}">${custom ? `<img src="${custom}" alt="${esc(p.name)}" />` : char.icon}</div>`;
+    })
+    .join('');
+
+  svgEl.innerHTML = '';
+  if (events.length === 0) {
+    captionEl.textContent = g.winner?.reason || 'انتهت المأدبة.';
+    return;
+  }
+
+  let idx = 0;
+  const stepMs = Math.max(240, Math.min(650, Math.floor(5500 / events.length)));
+
+  const renderStep = () => {
+    if (idx >= events.length) {
+      clearInterval(state.replayTimer);
+      state.replayTimer = null;
+      return;
+    }
+    const ev = events[idx++];
+    if (ev.playerId && ev.roomId && getRoom(ev.roomId)) {
+      positions[ev.playerId] = ev.roomId;
+      const r = getRoom(ev.roomId);
+      const sameRoom = Object.entries(positions).filter(([, rId]) => rId === ev.roomId);
+      sameRoom.forEach(([pid], slot) => {
+        const tok = $(`rep-tok-${pid}`);
+        if (tok) {
+          const offset = (slot - (sameRoom.length - 1) / 2) * 4.5;
+          tok.style.left = `${Math.min(92, Math.max(8, r.x + offset))}%`;
+          tok.style.top = `${Math.min(90, Math.max(10, r.y + 8))}%`;
+        }
+      });
+
+      if (ev.isThief) {
+        thiefTrail.push({ x: r.x, y: r.y });
+        if (thiefTrail.length > 1) {
+          const pts = thiefTrail.map((pt) => `${pt.x},${pt.y}`).join(' ');
+          svgEl.innerHTML = `<polyline points="${pts}" fill="none" stroke="#c84632" stroke-width="1.4" stroke-dasharray="2.2,1.3" />`;
+        }
+      }
+    }
+    captionEl.textContent = `[ج${ev.round}] ${ev.text}`;
+  };
+
+  renderStep();
+  state.replayTimer = setInterval(renderStep, stepMs);
 }
 
 function renderAssetsChecklist() {
@@ -805,6 +897,9 @@ function setupEventListeners() {
   $('btn-counter-no').addEventListener('click', () => sendWs({ type: 'respond_reaction', counter: false }));
   $('btn-cancel-target').addEventListener('click', () => $('target-modal').classList.add('hidden'));
   $('btn-back-lobby').addEventListener('click', () => sendWs({ type: 'reset_to_lobby' }));
+  $('btn-replay-again').addEventListener('click', () => {
+    if (state.game && state.game.phase === 'ended') startMysteryReplay(state.game);
+  });
 
   $('tab-private').addEventListener('click', () => {
     state.activeLogTab = 'private';

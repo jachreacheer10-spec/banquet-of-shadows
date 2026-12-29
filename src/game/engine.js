@@ -62,6 +62,8 @@ export class GameRoom {
     this.pendingReaction = null;
     this.voting = null;
     this.publicLogs = [];
+    this.timeline = [];
+    this.forgedCluesRemaining = 0;
     this.lastBlackoutAt = 0;
     this.lastEmotes = {};
     this.winner = null;
@@ -273,6 +275,8 @@ export class GameRoom {
     this.voting = null;
     this.winner = null;
     this.publicLogs = [];
+    this.timeline = [{ type: 'start', round: 1, text: 'انطفأت الشموع وبدأت المأدبة في القاعة الكبرى.' }];
+    this.forgedCluesRemaining = 0;
 
     // تحديد مكان الختم السري
     const spawnRooms = ROOMS.filter((r) => r.sealSpawnable).map((r) => r.id);
@@ -281,6 +285,9 @@ export class GameRoom {
 
     // توزيع الأدوار السرية
     const rolePool = ['thief', 'detective'];
+    if (this.players.length >= 5) {
+      rolePool.push('jester');
+    }
     if (this.players.length >= 7) {
       rolePool.push('accomplice');
     }
@@ -335,6 +342,11 @@ export class GameRoom {
     for (const p of this.players) {
       if (p.role === 'detective') {
         this.addPrivateLog(p, 'أنت المحقق السري! لديك شحنتان من "التحقيق الصامت" لكشف الغرف.');
+      } else if (p.role === 'jester') {
+        this.addPrivateLog(
+          p,
+          'أنت المُضَلِّل (Jester)! هدفك السري أن تجعلهم يتهمونك خطأً — إذا أُدنت في التصويت تفوز وحدك فوراً!'
+        );
       } else if (p.role === 'guest') {
         this.addPrivateLog(
           p,
@@ -420,12 +432,32 @@ export class GameRoom {
     if (logText) {
       this.addPublicLog(logText, 'info');
     }
+    if (this.timeline.length < 120) {
+      this.timeline.push({
+        type: 'move',
+        round: this.round,
+        playerId: player.id,
+        roomId: targetRoomId,
+        isThief: player.role === 'thief',
+        text: `${player.name} ← ${ROOM_MAP[targetRoomId].name}`
+      });
+    }
 
     // التقاط الختم تلقائياً عند دخول اللص لغرفة الختم
     if (player.role === 'thief' && !this.sealCarried && this.sealRoom === targetRoomId) {
       this.sealCarried = true;
       this.sealRoom = null;
       this.sealVisitedRooms.add(targetRoomId);
+      if (this.timeline.length < 120) {
+        this.timeline.push({
+          type: 'pickup',
+          round: this.round,
+          playerId: player.id,
+          roomId: targetRoomId,
+          isThief: true,
+          text: `👑 التقط ${player.name} الختم الملكي سراً من ${ROOM_MAP[targetRoomId].name}!`
+        });
+      }
       this.addPrivateLog(
         player,
         `التقطت الختم الملكي سراً من "${ROOM_MAP[targetRoomId].name}"! توجه إلى الشرفة السرية في الجولة ${this.getEscapeUnlockRound()} أو انجُ حتى الفجر.`
@@ -497,6 +529,14 @@ export class GameRoom {
     });
   }
 
+  consumeForge() {
+    if (this.forgedCluesRemaining > 0) {
+      this.forgedCluesRemaining -= 1;
+      return true;
+    }
+    return false;
+  }
+
   detectiveInspect(playerId, roomId) {
     if (this.phase !== 'playing') throw new Error('التحقيق متاح أثناء دورك فقط.');
     const current = this.getCurrentPlayer();
@@ -507,7 +547,10 @@ export class GameRoom {
 
     current.detectiveCharges -= 1;
     const visits = this.thiefVisited[roomId] || [];
-    const recent = visits.some((r) => r >= this.round - 1);
+    let recent = visits.some((r) => r >= this.round - 1);
+    if (this.consumeForge()) {
+      recent = !recent;
+    }
     this.addPrivateLog(
       current,
       `تحقيق صامت في "${ROOM_MAP[roomId].name}": ${recent ? '⚠️ نعم! اللص دخلها في هذه الجولة أو السابقة!' : 'لم يدخلها اللص في آخر جولتين.'} (المتبقي: ${current.detectiveCharges})`
@@ -663,8 +706,12 @@ export class GameRoom {
       }
       case 'room_sweep': {
         const rId = player.room;
-        const hasSeal = !this.sealCarried && this.sealRoom === rId;
-        const thiefRecent = (this.thiefVisited[rId] || []).some((r) => r >= this.round - 1);
+        let hasSeal = !this.sealCarried && this.sealRoom === rId;
+        let thiefRecent = (this.thiefVisited[rId] || []).some((r) => r >= this.round - 1);
+        if (this.consumeForge()) {
+          hasSeal = !hasSeal;
+          thiefRecent = !thiefRecent;
+        }
         this.addPublicLog(`🔎 قام ${player.name} بتمشيط "${ROOM_MAP[rId].name}" سراً.`, 'info');
         this.addPrivateLog(
           player,
@@ -674,10 +721,14 @@ export class GameRoom {
       }
       case 'wing_scan': {
         const r = ROOM_MAP[targetRoomId];
-        const visitors = this.players.filter((p) =>
+        let visitors = this.players.filter((p) =>
           p.roomHistory.some((h) => h.roomId === targetRoomId)
         ).length;
-        const carrierVisited = this.sealVisitedRooms.has(targetRoomId);
+        let carrierVisited = this.sealVisitedRooms.has(targetRoomId);
+        if (this.consumeForge()) {
+          carrierVisited = !carrierVisited;
+          visitors = Math.max(0, visitors + (visitors > 0 ? -1 : 1));
+        }
         this.addPublicLog(`📜 فحص ${player.name} سجلات "${r.name}" سراً.`, 'info');
         this.addPrivateLog(
           player,
@@ -688,19 +739,29 @@ export class GameRoom {
       case 'servant_testimony': {
         const target = this.getPlayer(targetPlayerId);
         const lastVisit = target.roomHistory[target.roomHistory.length - 1];
+        let reportedRoomId = lastVisit.roomId;
+        if (this.consumeForge()) {
+          const fake = ROOMS.filter((r) => r.id !== lastVisit.roomId);
+          reportedRoomId = fake[Math.floor(Math.random() * fake.length)].id;
+        }
         const sampleCard = target.hand.length > 0
           ? target.hand[Math.floor(Math.random() * target.hand.length)]
           : null;
         this.addPublicLog(`👁️ استمع ${player.name} لشهادة خادم حول ${target.name}.`, 'info');
         this.addPrivateLog(
           player,
-          `شهادة حول ${target.name}: يتواجد حالياً في "${ROOM_MAP[lastVisit.roomId].name}"${sampleCard ? `، ويحمل ورقة "${CARD_MAP[sampleCard.id].name}".` : '، ويده فارغة.'}`
+          `شهادة حول ${target.name}: يتواجد حالياً في "${ROOM_MAP[reportedRoomId].name}"${sampleCard ? `، ويحمل ورقة "${CARD_MAP[sampleCard.id].name}".` : '، ويده فارغة.'}`
         );
         break;
       }
       case 'footprint': {
         const target = this.getPlayer(targetPlayerId);
-        const lastTwo = target.roomHistory.slice(-2).map((h) => ROOM_MAP[h.roomId].name);
+        let lastTwo = target.roomHistory.slice(-2).map((h) => ROOM_MAP[h.roomId].name);
+        if (this.consumeForge()) {
+          const fakePool = ROOMS.filter((r) => r.id !== target.room);
+          const fakeRoom = fakePool[Math.floor(Math.random() * fakePool.length)];
+          lastTwo = [...lastTwo.slice(0, -1), fakeRoom.name];
+        }
         this.addPublicLog(
           `👣 كشفت آثار الأقدام آخر تحرك لـ ${target.name}: (${lastTwo.join(' ← ')}).`,
           'alert'
@@ -713,7 +774,11 @@ export class GameRoom {
         this.enforceHandLimit(player);
         const thief = this.players.find((p) => p.role === 'thief');
         const currentSealRoom = this.sealCarried ? thief.room : this.sealRoom;
-        const wingText = ROOM_MAP[currentSealRoom].wing === 'north'
+        let wing = ROOM_MAP[currentSealRoom].wing;
+        if (this.consumeForge()) {
+          wing = wing === 'north' ? 'south' : 'north';
+        }
+        const wingText = wing === 'north'
           ? 'الجناح الشمالي (المكتبة / برج الساعة / الشرفة)'
           : 'الجناح الجنوبي (القاعة الكبرى / المطبخ / القبو)';
         this.addPublicLog(`✨ حدس المحقق (${player.name}): الختم الملكي حالياً في ${wingText}!`, 'event');
@@ -721,7 +786,10 @@ export class GameRoom {
       }
       case 'lantern_of_truth': {
         const target = this.getPlayer(targetPlayerId);
-        const carriesSeal = target.role === 'thief' && this.sealCarried;
+        let carriesSeal = target.role === 'thief' && this.sealCarried;
+        if (this.consumeForge()) {
+          carriesSeal = !carriesSeal;
+        }
         this.addPublicLog(`🏮 سلّط ${player.name} مصباح الحقيقة على ${target.name} سراً.`, 'info');
         this.addPrivateLog(
           player,
@@ -731,6 +799,9 @@ export class GameRoom {
       }
       case 'blackout': {
         this.lastBlackoutAt = Date.now();
+        if (this.timeline.length < 120) {
+          this.timeline.push({ type: 'blackout', round: this.round, text: '🌑 انطفأت الشموع وتبعثر الجميع!' });
+        }
         const roomIds = ROOMS.map((r) => r.id);
         for (const p of this.players) {
           const rndRoom = roomIds[Math.floor(Math.random() * roomIds.length)];
@@ -773,6 +844,15 @@ export class GameRoom {
           revealedText = ` وكُشفت ورقة من يد ${nextPlayer.name}: "${CARD_MAP[rnd.id].name}"!`;
         }
         this.addPublicLog(`🔄 عكس ${player.name} اتجاه المأدبة!${revealedText}`, 'alert');
+        break;
+      }
+      case 'forge_record': {
+        this.forgedCluesRemaining += 1;
+        this.addPublicLog(`🖋️ تسلل ${player.name} قرب أرشيف السجلات في الظلام...`, 'info');
+        this.addPrivateLog(
+          player,
+          '🖋️ زوّرت السجل بنجاح! ورقة الدليل أو التحقيق التالية ستُظهر معلومة مضللة!'
+        );
         break;
       }
       case 'mass_search': {
@@ -859,6 +939,11 @@ export class GameRoom {
     const accused = this.getPlayer(topTarget);
     if (accused.role === 'thief') {
       this.endGame('guests', `⚖️ تم القبض على اللص الرئيسي "${accused.name}"! انتصر الضيوف والمحقق.`);
+      return;
+    }
+
+    if (accused.role === 'jester') {
+      this.endGame('jester', `🎭 وقعتم في الفخ! أُدين المُضَلِّل "${accused.name}" وفاز بالرهان وحده!`);
       return;
     }
 
@@ -965,6 +1050,9 @@ export class GameRoom {
     this.pendingReaction = null;
     this.voting = null;
     this.winner = { team, reason };
+    if (this.timeline.length < 120) {
+      this.timeline.push({ type: 'end', round: this.round, text: reason });
+    }
     this.addPublicLog(`🏁 نهاية المأدبة: ${reason}`, 'event');
   }
 
@@ -1036,6 +1124,8 @@ export class GameRoom {
       pendingReaction: this.pendingReaction,
       voting: this.voting,
       publicLogs: this.publicLogs,
+      timeline: this.timeline,
+      forgedCluesRemaining: this.forgedCluesRemaining,
       lastBlackoutAt: this.lastBlackoutAt,
       lastEmotes: this.lastEmotes,
       winner: this.winner,
@@ -1107,6 +1197,7 @@ export class GameRoom {
         : null,
       winner: this.winner,
       publicLogs: this.publicLogs,
+      timeline: isEnded ? this.timeline : [],
       lastEmotes: this.lastEmotes,
       players: this.players.map((p) => ({
         id: p.id,

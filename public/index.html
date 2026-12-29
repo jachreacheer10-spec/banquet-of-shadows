@@ -218,10 +218,24 @@
 
   <!-- نافذة نهاية اللعبة -->
   <div id="gameover-overlay" class="modal-backdrop hidden">
-    <div class="modal-card glass-panel gameover-card">
+    <div class="modal-card glass-panel gameover-card modal-wide">
       <div id="gameover-badge" class="gameover-badge"></div>
       <h2 id="gameover-title"></h2>
       <p id="gameover-reason"></p>
+
+      <div id="replay-box" class="replay-box">
+        <div class="replay-head">
+          <strong>🎞️ فيلم الإعادة — كيف وقعت السرقة؟</strong>
+          <button id="btn-replay-again" class="btn btn-xs btn-gold">▶ إعادة التشغيل</button>
+        </div>
+        <div id="replay-map" class="replay-map">
+          <svg id="replay-svg" class="replay-svg" viewBox="0 0 100 100" preserveAspectRatio="none"></svg>
+          <div id="replay-rooms" class="replay-rooms"></div>
+          <div id="replay-tokens" class="replay-tokens"></div>
+        </div>
+        <div id="replay-caption" class="replay-caption">جاري تشغيل ملخص المأدبة...</div>
+      </div>
+
       <div id="gameover-reveal" class="gameover-reveal"></div>
       <div class="modal-actions">
         <button id="btn-back-lobby" class="btn btn-gold hidden">🔄 جولة جديدة في نفس الغرفة</button>
@@ -242,6 +256,7 @@
         <ul>
           <li><strong>الضيوف والمحقق:</strong> كشف <strong>اللص الرئيسي</strong> والتصويت على اعتقاله عبر ورقة <em>اتهام ملكي</em> قبل شروق الشمس.</li>
           <li><strong>اللص (وشريك الظل في 7–8 لاعبين):</strong> التقاط الختم السري قبل جولة التفتيش، ثم الهروب به عبر <strong>الشرفة السرية</strong> (تُفتح في الجولات الأخيرة) أو النجاة حتى نهاية الجولة الأخيرة.</li>
+          <li><strong>المُضَلِّل (في 5–8 لاعبين):</strong> هدفه السري أن يجعل الجميع يتهمونه خطأً في التصويت؛ إذا أُدين يفوز وحده!</li>
         </ul>
         <p><strong>في دورك:</strong></p>
         <ol>

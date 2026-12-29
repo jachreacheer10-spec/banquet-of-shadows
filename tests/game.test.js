@@ -19,7 +19,8 @@ test('توزيع الأدوار وحفظ الأسرار بين اللاعبين'
   assert.equal(room.players.filter((p) => p.role === 'thief').length, 1);
   assert.equal(room.players.filter((p) => p.role === 'accomplice').length, 1);
   assert.equal(room.players.filter((p) => p.role === 'detective').length, 1);
-  assert.equal(room.players.filter((p) => p.role === 'guest').length, 4);
+  assert.equal(room.players.filter((p) => p.role === 'jester').length, 1);
+  assert.equal(room.players.filter((p) => p.role === 'guest').length, 3);
 
   const guest = room.players.find((p) => p.role === 'guest');
   const thief = room.players.find((p) => p.role === 'thief');
@@ -127,7 +128,7 @@ test('محاكاة مباراة كاملة بالبوتات حتى النهاي�
   }
 
   assert.equal(room.phase, 'ended');
-  assert.ok(['guests', 'thief'].includes(room.winner.team));
+  assert.ok(['guests', 'thief', 'jester'].includes(room.winner.team));
 });
 
 test('اختبار الخادم (HTTP + WebSocket + إنشاء غرفة وبدء لعبة)', async () => {
@@ -142,7 +143,7 @@ test('اختبار الخادم (HTTP + WebSocket + إنشاء غرفة وبدء
     const catalog = await catRes.json();
     assert.equal(catalog.rooms.length, 6);
     assert.equal(catalog.characters.length, 8);
-    assert.equal(catalog.cards.length, 16);
+    assert.equal(catalog.cards.length, 17);
 
     const assetsRes = await fetch(`${baseUrl}/api/assets-manifest`);
     assert.equal(assetsRes.status, 200);
@@ -177,4 +178,81 @@ test('اختبار الخادم (HTTP + WebSocket + إنشاء غرفة وبدء
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('دور المُضَلِّل (Jester): يظهر من 5 لاعبين ويفوز وحده إذا أُدين بالتصويت', () => {
+  const room = new GameRoom('JEST1', 'رامي');
+  room.addBot();
+  room.addBot();
+  room.addBot();
+  room.addBot(); // 5 لاعبين
+  room.startGame(room.hostId);
+
+  const jester = room.players.find((p) => p.role === 'jester');
+  assert.ok(jester, 'يجب وجود دور المُضَلِّل في 5 لاعبين');
+
+  room.startVoting(room.hostId, false, 'تصويت اختبار المُضَلِّل');
+  for (const p of room.players) {
+    room.castVote(p.id, jester.id);
+  }
+  assert.equal(room.phase, 'ended');
+  assert.equal(room.winner.team, 'jester');
+});
+
+test('ورقة تزوير السجل تقلب الدليل التالي ثم تعود الحقيقة بعدها', () => {
+  const room = new GameRoom('FORGE1', 'طارق');
+  room.addBot();
+  room.addBot();
+  room.addBot();
+  room.startGame(room.hostId);
+
+  const p0 = room.getCurrentPlayer();
+  const thief = room.players.find((p) => p.role === 'thief');
+  const other = room.players.find((p) => p.id !== p0.id && p.id !== thief.id);
+  for (const p of room.players) {
+    p.hand = [];
+  }
+  assert.equal(room.sealCarried, false);
+
+  p0.hand = [
+    { uid: 'f1', id: 'forge_record' },
+    { uid: 'l1', id: 'lantern_of_truth' },
+    { uid: 'l2', id: 'lantern_of_truth' }
+  ];
+
+  // تفعيل التزوير
+  room.playCard(p0.id, 'f1');
+  assert.equal(room.forgedCluesRemaining, 1);
+
+  // التحقق بمصباح الحقيقة على بريء أثناء التزوير -> يقلب الإجابة إلى "نعم يحمل الختم!"
+  p0.playedThisTurn = false;
+  room.playCard(p0.id, 'l1', { targetPlayerId: other.id });
+  assert.equal(room.forgedCluesRemaining, 0);
+  const forgedLog = p0.privateLogs[p0.privateLogs.length - 1].text;
+  assert.ok(forgedLog.includes('يحمل الختم الملكي الآن'));
+
+  // التحقق التالي بدون تزوير -> يعود للحقيقة ("لا يحمل")
+  p0.playedThisTurn = false;
+  room.playCard(p0.id, 'l2', { targetPlayerId: other.id });
+  const realLog = p0.privateLogs[p0.privateLogs.length - 1].text;
+  assert.ok(realLog.includes('لا يحمل الختم الملكي حالياً'));
+});
+
+test('فيلم الإعادة (timeline): مخفي أثناء اللعب ويُكشف كاملاً عند النهاية', () => {
+  const room = new GameRoom('REP1', 'فهد');
+  room.addBot();
+  room.addBot();
+  room.addBot();
+  room.startGame(room.hostId);
+
+  const guest = room.players.find((p) => p.role === 'guest');
+  const thief = room.players.find((p) => p.role === 'thief');
+  room.movePlayerToRoom(thief, room.sealRoom);
+
+  assert.equal(room.getStateForPlayer(guest.id).timeline.length, 0);
+
+  room.endGame('guests', 'تم القبض على اللص');
+  const endedTimeline = room.getStateForPlayer(guest.id).timeline;
+  assert.ok(endedTimeline.some((e) => e.type === 'pickup'));
+  assert.ok(endedTimeline.some((e) => e.type === 'end'));
 });

@@ -72,6 +72,8 @@ export function runBotAction(room) {
         if (target && (room.voting.isFinalTrial || Math.random() < 0.75)) {
           choice = target.id;
         }
+      } else if (p.role === 'jester') {
+        choice = Math.random() < 0.65 ? p.id : 'skip';
       } else {
         // المشتبه بهم الذين زاروا الشرفة أو غرف الختم
         const suspicious = candidates.filter((c) =>
@@ -115,6 +117,9 @@ export function runBotAction(room) {
         } else {
           targetRoom = pickRandom(reachable);
         }
+      } else if (bot.role === 'jester') {
+        const suspRooms = reachable.filter((r) => ['balcony', 'library', 'kitchen', 'cellar'].includes(r));
+        targetRoom = pickRandom(suspRooms) || pickRandom(reachable);
       } else if (bot.role === 'guest' && !bot.objectiveDone && bot.objectiveRoom) {
         targetRoom = findNextStepToward(bot.room, bot.objectiveRoom, reachable);
       } else {
