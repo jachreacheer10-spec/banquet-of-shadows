@@ -8,7 +8,7 @@
   --ink-soft: #4e4438;
   --comic-gold: #e9b949;
   --comic-red: #c84632;
-  --comic-teal: #658d8c;
+  --comic-teal: #446b6a;
   --comic-blue: #4f7b96;
   --comic-purple: #84598e;
   --shadow-ink: 4px 4px 0 #1a1612;
@@ -87,7 +87,10 @@ h1, h2, h3, .brand-mini, .crest-badge, .card-name, .gameover-card h2 {
   box-shadow: 0 0 0 var(--ink);
 }
 .btn:disabled {
-  opacity: 0.48;
+  opacity: 1;
+  background: #dfd4b8;
+  color: #5b5040;
+  border-style: dashed;
   cursor: not-allowed;
   box-shadow: none;
 }
@@ -232,9 +235,15 @@ input:focus, select:focus {
 }
 
 .brand-mini {
-  font-size: 1.45rem;
-  color: var(--comic-red);
+  font-size: 1.25rem;
+  background: var(--comic-red);
+  color: var(--comic-gold);
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  padding: 2px 12px;
+  box-shadow: 2.5px 2.5px 0 var(--ink);
   text-shadow: 1.5px 1.5px 0 var(--ink);
+  white-space: nowrap;
 }
 
 .room-code-box {
@@ -278,8 +287,12 @@ input:focus, select:focus {
 }
 .panel-header h2 {
   margin: 0;
-  font-size: 1.35rem;
+  font-size: 1.3rem;
   color: var(--ink);
+  white-space: nowrap;
+}
+#btn-add-bot {
+  white-space: nowrap;
 }
 .badge-muted {
   background: var(--comic-teal);
@@ -342,7 +355,7 @@ input:focus, select:focus {
 }
 
 .settings-box {
-  margin-top: auto;
+  margin-top: 6px;
   padding-top: 12px;
   border-top: 2px dashed rgba(26, 22, 18, 0.35);
   display: flex;
@@ -381,7 +394,7 @@ input:focus, select:focus {
 
 .characters-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  grid-template-columns: repeat(4, 1fr);
   gap: 10px;
 }
 
@@ -406,7 +419,7 @@ input:focus, select:focus {
   box-shadow: 4px 4px 0 var(--ink);
 }
 .char-card.taken {
-  opacity: 0.5;
+  opacity: 0.72;
   background: var(--paper-tint);
   cursor: not-allowed;
 }
@@ -1284,6 +1297,12 @@ input:focus, select:focus {
   to { transform: scale(1); opacity: 1; }
 }
 
+@media (max-width: 1180px) {
+  .characters-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
 @media (max-width: 1080px) {
   .table-layout {
     grid-template-columns: 1fr 280px;
@@ -1304,6 +1323,9 @@ input:focus, select:focus {
 }
 
 @media (max-width: 600px) {
+  .characters-grid {
+    grid-template-columns: 1fr;
+  }
   .screen {
     padding: 8px;
     gap: 8px;

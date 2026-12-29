@@ -209,7 +209,12 @@ function renderLobby(g) {
   if (isHost) {
     $('select-max-rounds').value = String(g.settings.maxRounds);
     $('select-turn-seconds').value = String(g.settings.turnSeconds);
-    $('btn-start-game').disabled = g.players.length < 4;
+    const startBtn = $('btn-start-game');
+    const missing = Math.max(0, 4 - g.players.length);
+    startBtn.disabled = missing > 0;
+    startBtn.textContent = missing > 0
+      ? `⏳ أضف ${missing} لاعبين أو بوتات للبدء`
+      : '🕯️ إطفاء الشموع وبدء المأدبة';
   }
 
   const list = $('lobby-players-list');
