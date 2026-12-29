@@ -54,7 +54,11 @@ export function scanAssetsManifest() {
       red: findImageInDir(path.join(ASSETS_DIR, 'cards', 'frames'), 'red')
     },
     cardArt: {},
-    characters: {}
+    characters: {},
+    ui: {
+      jesterBadge: findImageInDir(path.join(ASSETS_DIR, 'ui'), 'jester-badge'),
+      replayBanner: findImageInDir(path.join(ASSETS_DIR, 'ui'), 'replay-banner')
+    }
   };
 
   for (const card of CARD_DEFINITIONS) {

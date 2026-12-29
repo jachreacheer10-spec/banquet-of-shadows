@@ -474,8 +474,12 @@ function renderRolePanel(g) {
       : `سرك: ${esc(me.alibi)} — زر <strong>${getRoom(me.objectiveRoom)?.name}</strong> لسحب ورقة إضافية.`;
   }
 
+  const jesterImg = me.role === 'jester' ? state.assets?.ui?.jesterBadge : null;
   $('my-role-card').innerHTML = `
-    <span class="role-badge ${info.cls}">${info.title}</span>
+    <div class="role-panel-head">
+      <span class="role-badge ${info.cls}">${info.title}</span>
+      ${jesterImg ? `<img class="role-emblem-img" src="${jesterImg}" alt="المضلل" decoding="async" />` : ''}
+    </div>
     <p class="role-desc">${missionText}</p>
     <p class="role-desc role-ability-line">
       ${char.icon} <strong>${esc(char.name)}:</strong> ${esc(char.ability)}
@@ -658,7 +662,19 @@ function renderOverlays(g) {
   const endOverlay = $('gameover-overlay');
   if (g.phase === 'ended' && g.winner) {
     const team = g.winner.team;
-    $('gameover-badge').textContent = team === 'guests' ? '👑⚖️' : team === 'jester' ? '🎭🃏' : '🌑🗡️';
+    const jesterWinImg = team === 'jester' ? state.assets?.ui?.jesterBadge : null;
+    if (jesterWinImg) {
+      $('gameover-badge').innerHTML = `<img class="gameover-badge-img" src="${jesterWinImg}" alt="فوز المضلل" />`;
+    } else {
+      $('gameover-badge').textContent = team === 'guests' ? '👑⚖️' : team === 'jester' ? '🎭🃏' : '🌑🗡️';
+    }
+    const replayBanner = $('replay-banner-img');
+    if (state.assets?.ui?.replayBanner) {
+      replayBanner.src = state.assets.ui.replayBanner;
+      replayBanner.classList.remove('hidden');
+    } else {
+      replayBanner.classList.add('hidden');
+    }
     $('gameover-title').textContent = team === 'guests'
       ? 'انتصر الضيوف والمحقق!'
       : team === 'jester'

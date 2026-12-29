@@ -22,8 +22,13 @@
     "false_rumor": "/assets/cards/art/false_rumor.webp",
     "shadow_confusion": "/assets/cards/art/shadow_confusion.webp",
     "reverse_turn": "/assets/cards/art/reverse_turn.webp",
+    "forge_record": "/assets/cards/art/forge_record.webp",
     "royal_accusation": "/assets/cards/art/royal_accusation.webp",
     "mass_search": "/assets/cards/art/mass_search.webp"
+  },
+  "ui": {
+    "jesterBadge": "/assets/ui/jester-badge.webp",
+    "replayBanner": "/assets/ui/replay-banner.webp"
   },
   "characters": {
     "sebastian": { "portrait": "/assets/characters/sebastian_portrait.webp", "token": null },
