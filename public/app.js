@@ -91,7 +91,7 @@ function renderAvatarHtml(charId, extraClass = '') {
   const char = getChar(charId);
   const custom = state.assets?.characters?.[charId]?.portrait;
   if (custom) {
-    return `<div class="avatar-circle ${extraClass}" style="border-color:${char.color}"><img src="${custom}" alt="${esc(char.name)}" /></div>`;
+    return `<div class="avatar-circle ${extraClass}" style="border-color:${char.color}"><img decoding="async" src="${custom}" alt="${esc(char.name)}" /></div>`;
   }
   return `<div class="avatar-circle ${extraClass}" style="border-color:${char.color}">${char.icon}</div>`;
 }
@@ -100,7 +100,7 @@ function renderTokenHtml(charId, playerName) {
   const char = getChar(charId);
   const custom = state.assets?.characters?.[charId]?.token || state.assets?.characters?.[charId]?.portrait;
   if (custom) {
-    return `<div class="token-dot" title="${esc(playerName)}" style="border-color:${char.color}"><img src="${custom}" alt="${esc(playerName)}" /></div>`;
+    return `<div class="token-dot" title="${esc(playerName)}" style="border-color:${char.color}"><img decoding="async" src="${custom}" alt="${esc(playerName)}" /></div>`;
   }
   return `<div class="token-dot" title="${esc(playerName)}" style="border-color:${char.color}">${char.icon}</div>`;
 }
@@ -678,8 +678,8 @@ function renderOverlays(g) {
 function renderAssetsChecklist() {
   if (!state.assets || !state.catalog) return;
   const items = [
-    { label: 'لوح القصر', path: 'assets/board/palace-map.png', loaded: Boolean(state.assets.board) },
-    { label: 'ظهر البطاقة', path: 'assets/cards/card-back.png', loaded: Boolean(state.assets.cardBack) },
+    { label: 'لوح القصر', path: 'assets/board/palace-map.webp', loaded: Boolean(state.assets.board) },
+    { label: 'ظهر البطاقة', path: 'assets/cards/card-back.webp', loaded: Boolean(state.assets.cardBack) },
     ...['blue', 'gold', 'purple', 'red'].map((cat) => ({
       label: `إطار الفئة (${cat})`,
       path: `assets/cards/frames/${cat}.png`,
@@ -687,12 +687,12 @@ function renderAssetsChecklist() {
     })),
     ...state.catalog.characters.map((c) => ({
       label: `شخصية: ${c.name}`,
-      path: `assets/characters/${c.id}_portrait.png`,
+      path: `assets/characters/${c.id}_portrait.webp`,
       loaded: Boolean(state.assets.characters[c.id]?.portrait)
     })),
     ...state.catalog.cards.map((card) => ({
       label: `رسمة ورقة: ${card.name}`,
-      path: `assets/cards/art/${card.id}.jpg`,
+      path: `assets/cards/art/${card.id}.webp`,
       loaded: Boolean(state.assets.cardArt[card.id])
     }))
   ];
