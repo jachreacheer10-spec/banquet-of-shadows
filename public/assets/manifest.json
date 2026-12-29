@@ -1,43 +1,17 @@
 {
   "board": "/assets/board/palace-map.webp",
-  "cardBack": "/assets/cards/card-back.webp",
-  "frames": {
-    "blue": null,
-    "gold": null,
-    "purple": null,
-    "red": null
-  },
-  "cardArt": {
-    "secret_passage": "/assets/cards/art/secret_passage.webp",
-    "lock_door": "/assets/cards/art/lock_door.webp",
-    "summon_hall": "/assets/cards/art/summon_hall.webp",
-    "room_sweep": "/assets/cards/art/room_sweep.webp",
-    "wing_scan": "/assets/cards/art/wing_scan.webp",
-    "servant_testimony": "/assets/cards/art/servant_testimony.webp",
-    "footprint": "/assets/cards/art/footprint.webp",
-    "detective_instinct": "/assets/cards/art/detective_instinct.webp",
-    "lantern_of_truth": "/assets/cards/art/lantern_of_truth.webp",
-    "blackout": "/assets/cards/art/blackout.webp",
-    "whisper_swap": "/assets/cards/art/whisper_swap.webp",
-    "false_rumor": "/assets/cards/art/false_rumor.webp",
-    "shadow_confusion": "/assets/cards/art/shadow_confusion.webp",
-    "reverse_turn": "/assets/cards/art/reverse_turn.webp",
-    "forge_record": "/assets/cards/art/forge_record.webp",
-    "royal_accusation": "/assets/cards/art/royal_accusation.webp",
-    "mass_search": "/assets/cards/art/mass_search.webp"
+  "figurines": {
+    "tophat": null,
+    "scottie": null,
+    "roadster": null,
+    "pocketwatch": null,
+    "battleship": null,
+    "thimble": null,
+    "candelabra": null,
+    "vault": null
   },
   "ui": {
     "jesterBadge": "/assets/ui/jester-badge.webp",
     "replayBanner": "/assets/ui/replay-banner.webp"
-  },
-  "characters": {
-    "sebastian": { "portrait": "/assets/characters/sebastian_portrait.webp", "token": null },
-    "arthur": { "portrait": "/assets/characters/arthur_portrait.webp", "token": null },
-    "salim": { "portrait": "/assets/characters/salim_portrait.webp", "token": null },
-    "lucas": { "portrait": "/assets/characters/lucas_portrait.webp", "token": null },
-    "nathan": { "portrait": "/assets/characters/nathan_portrait.webp", "token": null },
-    "bruno": { "portrait": "/assets/characters/bruno_portrait.webp", "token": null },
-    "rami": { "portrait": "/assets/characters/rami_portrait.webp", "token": null },
-    "damon": { "portrait": "/assets/characters/damon_portrait.webp", "token": null }
   }
 }

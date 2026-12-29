@@ -1,6 +1,7 @@
 const state = {
   catalog: null,
   assets: null,
+  images: {},
   ws: null,
   session: {
     roomCode: null,
@@ -8,11 +9,14 @@ const state = {
     token: localStorage.getItem('bos_token') || null
   },
   game: null,
-  activeLogTab: 'private',
-  inspectMode: false,
+  renderPos: {},
+  keys: {},
+  joyVec: { vx: 0, vy: 0 },
+  lastSentVec: { vx: 0, vy: 0 },
+  lastMoveSentAt: 0,
+  activeTaskModal: null,
+  gearInterval: null,
   soundEnabled: true,
-  lastBlackoutShown: 0,
-  lastTurnPlayedSound: null,
   replayTimer: null,
   lastReplayKey: null
 };
@@ -25,9 +29,7 @@ const ROLE_LABELS = {
   guest: { title: 'ضيف نبيل 👑', cls: 'role-guest' }
 };
 
-function $(id) {
-  return document.getElementById(id);
-}
+function $(id) { return document.getElementById(id); }
 
 function esc(str) {
   return String(str ?? '')
@@ -43,7 +45,7 @@ function showToast(message, isOk = false) {
   el.className = `toast ${isOk ? 'ok' : ''}`;
   el.textContent = message;
   container.appendChild(el);
-  setTimeout(() => el.remove(), 3400);
+  setTimeout(() => el.remove(), 3200);
 }
 
 function playTone(freq = 440, duration = 0.12, type = 'sine') {
@@ -57,15 +59,22 @@ function playTone(freq = 440, duration = 0.12, type = 'sine') {
     const gain = ctx.createGain();
     osc.type = type;
     osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0.06, ctx.currentTime);
+    gain.gain.setValueAtTime(0.05, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + duration);
-  } catch {
-    // تجاهل قيود الصوت قبل تفاعل المستخدم
-  }
+  } catch { /* ignore */ }
+}
+
+function loadImageCached(url) {
+  if (!url) return null;
+  if (state.images[url]) return state.images[url];
+  const img = new Image();
+  img.src = url;
+  state.images[url] = img;
+  return img;
 }
 
 async function fetchCatalogAndAssets() {
@@ -75,44 +84,52 @@ async function fetchCatalogAndAssets() {
   ]);
   state.catalog = await catRes.json();
   state.assets = await assetsRes.json();
+
+  if (state.assets?.board) loadImageCached(state.assets.board);
+  for (const fig of state.catalog.figurines) {
+    const url = state.assets?.figurines?.[fig.id];
+    if (url) loadImageCached(url);
+  }
   renderAssetsChecklist();
 }
 
-function getChar(charId) {
-  return state.catalog.characters.find((c) => c.id === charId) || state.catalog.characters[0];
+function getFigurine(figId) {
+  return state.catalog.figurines.find((f) => f.id === figId) || state.catalog.figurines[0];
 }
 
-function getRoom(roomId) {
-  return state.catalog.rooms.find((r) => r.id === roomId);
-}
-
-function getCardDef(cardId) {
-  return state.catalog.cards.find((c) => c.id === cardId);
-}
-
-function renderAvatarHtml(charId, extraClass = '') {
-  const char = getChar(charId);
-  const custom = state.assets?.characters?.[charId]?.portrait;
-  if (custom) {
-    return `<div class="avatar-circle ${extraClass}" style="border-color:${char.color}"><img decoding="async" src="${custom}" alt="${esc(char.name)}" /></div>`;
+function figurineSvg(figId) {
+  const f = getFigurine(figId);
+  const c = f.color;
+  const ink = '#1a1612';
+  switch (figId) {
+    case 'tophat':
+      return `<svg viewBox="0 0 64 64"><ellipse cx="32" cy="48" rx="22" ry="6" fill="${c}" stroke="${ink}" stroke-width="3"/><rect x="18" y="16" width="28" height="30" rx="3" fill="${ink}"/><rect x="18" y="38" width="28" height="6" fill="${c}"/><path d="M18 52 Q26 47 32 52 Q38 47 46 52" fill="none" stroke="#fffdf5" stroke-width="3" stroke-linecap="round"/></svg>`;
+    case 'scottie':
+      return `<svg viewBox="0 0 64 64"><path d="M16 44 L16 28 L24 22 L28 14 L34 20 L46 22 L50 30 L42 36 L44 48 L36 48 L36 40 L24 40 L24 48 L16 48 Z" fill="${c}" stroke="${ink}" stroke-width="3"/><circle cx="38" cy="25" r="2.2" fill="#fffdf5"/><rect x="26" y="11" width="12" height="5" rx="2" fill="#e9b949" stroke="${ink}" stroke-width="2"/></svg>`;
+    case 'roadster':
+      return `<svg viewBox="0 0 64 64"><path d="M10 38 L16 24 L42 24 L54 34 L54 44 L10 44 Z" fill="${c}" stroke="${ink}" stroke-width="3"/><rect x="22" y="26" width="14" height="8" fill="#f3ebd4" stroke="${ink}" stroke-width="2"/><circle cx="20" cy="46" r="7" fill="#1a1612" stroke="#f0c659" stroke-width="2.5"/><circle cx="44" cy="46" r="7" fill="#1a1612" stroke="#f0c659" stroke-width="2.5"/></svg>`;
+    case 'pocketwatch':
+      return `<svg viewBox="0 0 64 64"><rect x="27" y="6" width="10" height="7" rx="2" fill="${c}" stroke="${ink}" stroke-width="2.5"/><circle cx="32" cy="34" r="20" fill="${c}" stroke="${ink}" stroke-width="3"/><circle cx="32" cy="34" r="14" fill="#fffdf5" stroke="${ink}" stroke-width="2"/><line x1="32" y1="34" x2="32" y2="23" stroke="${ink}" stroke-width="3" stroke-linecap="round"/><line x1="32" y1="34" x2="41" y2="37" stroke="#c84632" stroke-width="2.5" stroke-linecap="round"/></svg>`;
+    case 'battleship':
+      return `<svg viewBox="0 0 64 64"><path d="M8 38 L56 38 L48 50 L16 50 Z" fill="${c}" stroke="${ink}" stroke-width="3"/><rect x="20" y="26" width="22" height="12" fill="#f3ebd4" stroke="${ink}" stroke-width="2.5"/><rect x="26" y="16" width="8" height="10" fill="#c84632" stroke="${ink}" stroke-width="2.5"/></svg>`;
+    case 'thimble':
+      return `<svg viewBox="0 0 64 64"><path d="M18 48 L22 18 Q32 10 42 18 L46 48 Z" fill="${c}" stroke="${ink}" stroke-width="3"/><path d="M24 26 H40 M23 34 H41" stroke="#e9b949" stroke-width="2.5"/><circle cx="28" cy="22" r="2" fill="#fffdf5"/><circle cx="36" cy="22" r="2" fill="#fffdf5"/></svg>`;
+    case 'candelabra':
+      return `<svg viewBox="0 0 64 64"><path d="M32 18 V50 M22 50 H42 M18 28 Q18 38 32 38 Q46 38 46 28" fill="none" stroke="${ink}" stroke-width="3.5" stroke-linecap="round"/><circle cx="18" cy="22" r="4" fill="#f0c659" stroke="${ink}" stroke-width="2"/><circle cx="32" cy="14" r="4.5" fill="#c84632" stroke="${ink}" stroke-width="2"/><circle cx="46" cy="22" r="4" fill="#f0c659" stroke="${ink}" stroke-width="2"/></svg>`;
+    case 'vault':
+    default:
+      return `<svg viewBox="0 0 64 64"><rect x="14" y="14" width="36" height="36" rx="4" fill="${c}" stroke="${ink}" stroke-width="3"/><rect x="20" y="20" width="24" height="24" rx="2" fill="#e8dcc0" stroke="${ink}" stroke-width="2"/><circle cx="32" cy="32" r="7" fill="#e9b949" stroke="${ink}" stroke-width="2.5"/><circle cx="32" cy="32" r="2" fill="${ink}"/></svg>`;
   }
-  return `<div class="avatar-circle ${extraClass}" style="border-color:${char.color}">${char.icon}</div>`;
 }
 
-function renderTokenHtml(charId, playerName) {
-  const char = getChar(charId);
-  const custom = state.assets?.characters?.[charId]?.token || state.assets?.characters?.[charId]?.portrait;
-  if (custom) {
-    return `<div class="token-dot" title="${esc(playerName)}" style="border-color:${char.color}"><img decoding="async" src="${custom}" alt="${esc(playerName)}" /></div>`;
-  }
-  return `<div class="token-dot" title="${esc(playerName)}" style="border-color:${char.color}">${char.icon}</div>`;
+function renderFigurineBadgeHtml(figId) {
+  const fig = getFigurine(figId);
+  const custom = state.assets?.figurines?.[figId];
+  return `<div class="fig-badge" style="background:${fig.color}22">${custom ? `<img src="${custom}" alt="${esc(fig.name)}" />` : figurineSvg(figId)}</div>`;
 }
 
 function sendWs(payload) {
-  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
-    showToast('الاتصال بالخادم غير جاهز بعد، حاول بعد لحظة.');
-    return false;
-  }
+  if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return false;
   state.ws.send(JSON.stringify(payload));
   return true;
 }
@@ -122,9 +139,8 @@ function connectWs(roomCode, onOpenAction = null) {
     if (onOpenAction) onOpenAction();
     return;
   }
-  if (state.ws && state.ws.readyState !== WebSocket.CLOSED) {
-    state.ws.close();
-  }
+  if (state.ws && state.ws.readyState !== WebSocket.CLOSED) state.ws.close();
+
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const query = roomCode ? `?room=${encodeURIComponent(roomCode)}` : '';
   const ws = new WebSocket(`${proto}://${location.host}/ws${query}`);
@@ -151,18 +167,19 @@ function connectWs(roomCode, onOpenAction = null) {
     }
     if (msg.type === 'state') {
       state.game = msg.state;
-      renderAll();
+      syncRenderPositions(msg.state);
+      renderUI();
     }
   });
 
   ws.addEventListener('close', () => {
     if (state.session.roomCode && state.session.token) {
-      const reconnectCode = state.session.roomCode;
+      const code = state.session.roomCode;
       setTimeout(() => {
-        connectWs(reconnectCode, () => {
+        connectWs(code, () => {
           sendWs({
             type: 'join_room',
-            code: reconnectCode,
+            code,
             playerName: $('input-name').value.trim() || 'لاعب',
             token: state.session.token
           });
@@ -172,29 +189,38 @@ function connectWs(roomCode, onOpenAction = null) {
   });
 }
 
+function syncRenderPositions(g) {
+  for (const p of g.players) {
+    if (!state.renderPos[p.id]) {
+      state.renderPos[p.id] = { x: p.x, y: p.y, walkPhase: 0 };
+    }
+  }
+}
+
 function switchScreen(screenId) {
   document.querySelectorAll('.screen').forEach((s) => s.classList.remove('active'));
   $(screenId).classList.add('active');
 }
 
-function renderAll() {
+function renderUI() {
   const g = state.game;
   if (!g) {
     switchScreen('screen-landing');
     return;
   }
-
   if (g.phase === 'lobby') {
     switchScreen('screen-lobby');
     renderLobby(g);
+    $('meeting-overlay').classList.add('hidden');
     $('gameover-overlay').classList.add('hidden');
-    $('voting-overlay').classList.add('hidden');
-    $('reaction-overlay').classList.add('hidden');
+    $('task-modal').classList.add('hidden');
+    $('sabotage-modal').classList.add('hidden');
     return;
   }
 
   switchScreen('screen-game');
-  renderGame(g);
+  renderGameHUD(g);
+  renderOverlays(g);
 }
 
 function renderLobby(g) {
@@ -207,410 +233,614 @@ function renderLobby(g) {
   $('btn-add-bot').classList.toggle('hidden', !isHost || g.players.length >= 8);
 
   if (isHost) {
-    $('select-max-rounds').value = String(g.settings.maxRounds);
-    $('select-turn-seconds').value = String(g.settings.turnSeconds);
+    $('select-meeting-sec').value = String(g.settings.meetingSeconds);
+    $('select-kill-cd').value = String(g.settings.killCooldown);
+    $('select-tasks-count').value = String(g.settings.tasksPerPlayer);
     const startBtn = $('btn-start-game');
     const missing = Math.max(0, 4 - g.players.length);
     startBtn.disabled = missing > 0;
     startBtn.textContent = missing > 0
       ? `⏳ أضف ${missing} لاعبين أو بوتات للبدء`
-      : '🕯️ إطفاء الشموع وبدء المأدبة';
+      : '🕯️ إطفاء الشموع وبدء المطاردة';
   }
 
   const list = $('lobby-players-list');
   list.innerHTML = g.players
     .map((p) => {
-      const char = getChar(p.characterId);
+      const fig = getFigurine(p.figurineId);
       const isMe = p.id === state.session.playerId;
-      const tags = [
-        p.id === g.hostId ? 'المضيف' : null,
-        p.isBot ? 'بوت' : null,
-        isMe ? 'أنت' : null
-      ].filter(Boolean).join(' • ');
-
+      const tags = [p.id === g.hostId ? 'المضيف' : null, p.isBot ? 'بوت' : null, isMe ? 'أنت' : null]
+        .filter(Boolean).join(' • ');
       return `
         <div class="lobby-player-item">
           <div class="lobby-player-info">
-            ${renderAvatarHtml(p.characterId)}
+            ${renderFigurineBadgeHtml(p.figurineId)}
             <div>
               <div><strong>${esc(p.name)}</strong> ${tags ? `<span class="hint-text">(${tags})</span>` : ''}</div>
-              <div class="hint-text">${esc(char.name)}</div>
+              <div class="hint-text">${esc(fig.name)}</div>
             </div>
           </div>
           ${isHost && !isMe ? `<button class="btn btn-xs btn-ghost" data-remove-player="${p.id}">إزالة</button>` : ''}
         </div>
       `;
-    })
-    .join('');
+    }).join('');
 
   list.querySelectorAll('[data-remove-player]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      sendWs({ type: 'remove_player', targetPlayerId: btn.dataset.removePlayer });
-    });
+    btn.addEventListener('click', () => sendWs({ type: 'remove_player', targetPlayerId: btn.dataset.removePlayer }));
   });
 
   const mePlayer = g.players.find((p) => p.id === state.session.playerId);
-  const grid = $('characters-grid');
-  grid.innerHTML = state.catalog.characters
-    .map((c) => {
-      const owner = g.players.find((p) => p.characterId === c.id);
-      const selected = mePlayer?.characterId === c.id;
+  const grid = $('figurines-grid');
+  grid.innerHTML = state.catalog.figurines
+    .map((f) => {
+      const owner = g.players.find((p) => p.figurineId === f.id);
+      const selected = mePlayer?.figurineId === f.id;
       const taken = owner && owner.id !== state.session.playerId;
       return `
-        <div class="char-card ${selected ? 'selected' : ''} ${taken ? 'taken' : ''}" data-char-id="${c.id}">
+        <div class="char-card ${selected ? 'selected' : ''} ${taken ? 'taken' : ''}" data-fig-id="${f.id}">
           <div class="char-head">
-            ${renderAvatarHtml(c.id)}
+            ${renderFigurineBadgeHtml(f.id)}
             <div>
-              <div><strong>${esc(c.name)}</strong></div>
-              <div class="char-title">${esc(c.title)}</div>
+              <div><strong>${esc(f.name)}</strong></div>
+              <div class="char-title">${esc(f.title)}</div>
             </div>
           </div>
-          <div class="char-ability">${esc(c.ability)}</div>
+          <div class="char-ability">${esc(f.description)}</div>
           ${taken ? `<div class="hint-text">اختاره: ${esc(owner.name)}</div>` : ''}
         </div>
       `;
-    })
-    .join('');
+    }).join('');
 
   grid.querySelectorAll('.char-card:not(.taken)').forEach((card) => {
-    card.addEventListener('click', () => {
-      sendWs({ type: 'select_character', characterId: card.dataset.charId });
-    });
+    card.addEventListener('click', () => sendWs({ type: 'select_figurine', figurineId: card.dataset.figId }));
   });
 }
 
-function renderGame(g) {
+function renderGameHUD(g) {
+  const me = g.me;
+  if (!me) return;
+
   $('game-room-code').textContent = g.code;
+  const roleInfo = ROLE_LABELS[me.role] || ROLE_LABELS.guest;
+  const rolePill = $('hud-role-pill');
+  rolePill.className = `role-badge ${roleInfo.cls}`;
+  rolePill.textContent = me.alive ? roleInfo.title : `${roleInfo.title} (شبح 👻)`;
 
-  // تأثير انطفاء الشموع
-  if (g.lastBlackoutAt && g.lastBlackoutAt > state.lastBlackoutShown) {
-    state.lastBlackoutShown = g.lastBlackoutAt;
-    const flash = $('blackout-flash');
-    flash.classList.remove('hidden');
-    playTone(110, 0.45, 'sawtooth');
-    setTimeout(() => flash.classList.add('hidden'), 2100);
+  $('task-pct-label').textContent = `${g.taskProgress.pct}%`;
+  $('task-bar-fill').style.width = `${g.taskProgress.pct}%`;
+  $('sabotage-alert').classList.toggle('hidden', !g.blackoutActive);
+
+  // قائمة المهام
+  const tasksEl = $('hud-tasks-list');
+  if (me.role === 'thief' || me.role === 'accomplice') {
+    tasksEl.innerHTML = `<div class="hud-task-item">🗡️ مهمتك: أسقط الضيوف وتجنب الكشف!</div>
+      <div class="hud-task-item">🕳️ استخدم الفتحات السرية للهروب السريع.</div>`;
+  } else if (me.role === 'jester') {
+    tasksEl.innerHTML = `<div class="hud-task-item">🎭 مهمتك: تصرف بريبة ليصوتوا لطردك!</div>`;
+  } else {
+    tasksEl.innerHTML = me.tasks.map((slot) => {
+      const def = state.catalog.tasks.find((t) => t.id === slot.id);
+      const room = state.catalog.rooms.find((r) => r.id === def.roomId);
+      return `<div class="hud-task-item ${slot.done ? 'done' : ''}">${def.icon} ${esc(def.name)} (${esc(room?.name || '')})</div>`;
+    }).join('');
   }
 
-  // عداد الفجر
-  const tracker = $('dawn-tracker');
-  let trackerHtml = '';
-  for (let r = 1; r <= g.settings.maxRounds; r++) {
-    const cls = r < g.round ? 'passed' : r === g.round ? 'current' : '';
-    let label = r;
-    if (r === g.guardSweepRound) label = '🛡️';
-    if (r === g.escapeUnlockRound) label = '🌙';
-    if (r === g.settings.maxRounds) label = '🌅';
-    trackerHtml += `<div class="dawn-step ${cls}" title="الجولة ${r}">${label}</div>`;
-  }
-  tracker.innerHTML = trackerHtml;
+  // آخر الأدلة والأحداث
+  const combinedLogs = [
+    ...(me.privateLogs || []).map((l) => ({ ...l, type: 'private' })),
+    ...(g.publicLogs || [])
+  ].sort((a, b) => b.at - a.at).slice(0, 12);
 
-  // حالة الدور الحالي
-  const isMyTurn = g.currentPlayerId === state.session.playerId && g.phase === 'playing';
-  const currentPlayer = g.players.find((p) => p.id === g.currentPlayerId);
-  const pill = $('turn-status-pill');
-  pill.classList.toggle('my-turn', isMyTurn);
-  $('turn-label').textContent = isMyTurn
-    ? '🔥 دورك الآن!'
-    : `دور: ${currentPlayer ? currentPlayer.name : '...'}`;
-
-  if (isMyTurn && state.lastTurnPlayedSound !== `${g.round}_${g.currentPlayerId}`) {
-    state.lastTurnPlayedSound = `${g.round}_${g.currentPlayerId}`;
-    playTone(587, 0.14, 'triangle');
-  }
-
-  // شريط اللاعبين
-  const now = Date.now();
-  $('players-strip').innerHTML = g.players
-    .map((p) => {
-      const room = getRoom(p.room);
-      const isTurn = p.id === g.currentPlayerId && g.phase === 'playing';
-      const isMe = p.id === state.session.playerId;
-      const emote = g.lastEmotes?.[p.id];
-      const showEmote = emote && now - emote.at < 4500;
-      const badges = [
-        p.cleared ? '✅ مبرّأ' : null,
-        p.silencedAccomplice ? '🎭 شريك مكشوف' : null,
-        p.confused ? '🌀 مرتبك' : null,
-        !p.connected && !p.isBot ? '📡 منقطع' : null
-      ].filter(Boolean).join(' • ');
-
-      return `
-        <div class="player-chip ${isTurn ? 'active-turn' : ''} ${isMe ? 'is-me' : ''}">
-          ${showEmote ? `<div class="emote-bubble">${esc(emote.text)}</div>` : ''}
-          ${renderAvatarHtml(p.characterId)}
-          <div class="chip-meta">
-            <span class="chip-name">${esc(p.name)} ${p.isBot ? '🤖' : ''}</span>
-            <span class="chip-sub">${room.icon} ${esc(room.name)} • ${p.handCount} أوراق</span>
-            ${badges ? `<span class="chip-sub">${badges}</span>` : ''}
-          </div>
-        </div>
-      `;
-    })
+  $('hud-logs-feed').innerHTML = combinedLogs
+    .map((l) => `<div class="log-entry ${l.type}">${esc(l.text)}</div>`)
     .join('');
 
-  // حالة الختم
-  const sealPill = $('seal-status-pill');
-  if (g.sealInfo.carried) {
-    sealPill.textContent = g.round >= g.escapeUnlockRound
-      ? '👑 الختم محمول! بوابة الشرفة مفتوحة!'
-      : '👑 الختم مفقود — اللص يحمله الآن!';
-  } else if (g.sealInfo.room) {
-    sealPill.textContent = `👑 الختم في: ${getRoom(g.sealInfo.room).name}`;
-  } else {
-    sealPill.textContent = '👑 الختم: مخفي في إحدى غرف القصر';
-  }
-
-  renderBoard(g, isMyTurn);
-  renderRolePanel(g);
-  renderLogs(g);
-  renderHand(g, isMyTurn);
-  renderOverlays(g);
+  updateActionButtons(g);
 }
 
-function renderBoard(g, isMyTurn) {
-  // لوح مخصص إن وجد
-  const boardImg = $('custom-board-img');
-  if (state.assets?.board) {
-    boardImg.src = state.assets.board;
-    boardImg.classList.remove('hidden');
+function getNearbyInteractables(g) {
+  const me = g.me;
+  if (!me || !state.catalog) return {};
+  const mx = state.renderPos[me.id]?.x ?? me.x;
+  const my = state.renderPos[me.id]?.y ?? me.y;
+  const d = (ax, ay) => Math.hypot(mx - ax, my - ay);
+
+  const nearBody = me.alive
+    ? g.bodies.find((b) => !b.reported && d(b.x, b.y) <= 130)
+    : null;
+  const bell = state.catalog.stations.find((s) => s.id === 'bell');
+  const nearBell = me.alive && !me.bellUsed && g.meetingCooldownMs <= 0 && d(bell.x, bell.y) <= 125;
+
+  const sw = state.catalog.stations.find((s) => s.id === 'power_switch');
+  const nearSwitch = me.alive && g.blackoutActive && d(sw.x, sw.y) <= 120;
+
+  const ledger = state.catalog.stations.find((s) => s.id === 'ledger');
+  const nearLedger = d(ledger.x, ledger.y) <= 120;
+
+  const nearTask = (me.role === 'guest' || me.role === 'detective')
+    ? me.tasks.map((slot) => ({ slot, def: state.catalog.tasks.find((t) => t.id === slot.id) }))
+        .find(({ slot, def }) => !slot.done && def && d(def.x, def.y) <= 125)
+    : null;
+
+  const nearVent = (me.role === 'thief' || me.role === 'accomplice') && me.alive
+    ? state.catalog.vents.find((v) => d(v.x, v.y) <= 105)
+    : null;
+
+  const nearVictim = (me.role === 'thief' || me.role === 'accomplice') && me.alive
+    ? g.players.find((p) => p.id !== me.id && p.alive && p.role !== 'thief' && p.role !== 'accomplice' && d(p.x, p.y) <= 130)
+    : null;
+
+  const nearScanTarget = me.role === 'detective' && me.alive
+    ? g.players.find((p) => p.id !== me.id && p.alive && d(p.x, p.y) <= 135)
+    : null;
+
+  return { nearBody, nearBell, nearSwitch, nearLedger, nearTask, nearVent, nearVictim, nearScanTarget };
+}
+
+function updateActionButtons(g) {
+  const me = g.me;
+  if (!me || g.phase !== 'playing') return;
+  const n = getNearbyInteractables(g);
+
+  // زر الاستخدام / المهمة / القاطع / السجل
+  const useBtn = $('btn-act-use');
+  if (n.nearSwitch) {
+    useBtn.disabled = false;
+    $('lbl-act-use').textContent = 'إصلاح 💡';
+  } else if (n.nearTask) {
+    useBtn.disabled = false;
+    $('lbl-act-use').textContent = 'مهمة 🧩';
+  } else if (n.nearLedger) {
+    useBtn.disabled = false;
+    $('lbl-act-use').textContent = 'السجل 📜';
   } else {
-    boardImg.classList.add('hidden');
+    useBtn.disabled = true;
+    $('lbl-act-use').textContent = 'استخدام';
   }
 
-  // رسم خطوط الاتصال SVG
-  const svg = $('board-connections');
-  const drawn = new Set();
-  let linesHtml = '';
+  // زر الإبلاغ / الجرس
+  const repBtn = $('btn-act-report');
+  if (n.nearBody) {
+    repBtn.disabled = false;
+    $('lbl-act-report').textContent = 'إبلاغ 📢';
+  } else if (n.nearBell) {
+    repBtn.disabled = false;
+    $('lbl-act-report').textContent = 'جرس 🔔';
+  } else {
+    repBtn.disabled = true;
+    $('lbl-act-report').textContent = 'إبلاغ';
+  }
+
+  // أزرار الأدوار الخاصة
+  const isEvil = me.role === 'thief' || me.role === 'accomplice';
+  const specBtn = $('btn-act-special');
+  const ventBtn = $('btn-act-vent');
+  const sabBtn = $('btn-act-sabotage');
+
+  if (isEvil && me.alive) {
+    specBtn.classList.remove('hidden');
+    ventBtn.classList.remove('hidden');
+    sabBtn.classList.remove('hidden');
+    $('icon-act-special').textContent = '🗡️';
+    const strikeSec = Math.ceil(me.strikeCooldownMs / 1000);
+    specBtn.disabled = strikeSec > 0 || !n.nearVictim;
+    $('lbl-act-special').textContent = strikeSec > 0 ? `${strikeSec}ث` : 'إسقاط';
+
+    ventBtn.disabled = !n.nearVent;
+
+    const sabSec = Math.ceil(me.sabotageCooldownMs / 1000);
+    sabBtn.disabled = sabSec > 0;
+    $('lbl-act-sabotage').textContent = sabSec > 0 ? `${sabSec}ث` : 'تخريب';
+  } else if (me.role === 'detective' && me.alive) {
+    specBtn.classList.remove('hidden');
+    ventBtn.classList.add('hidden');
+    sabBtn.classList.add('hidden');
+    $('icon-act-special').textContent = '🏮';
+    const scanSec = Math.ceil(me.inspectCooldownMs / 1000);
+    specBtn.disabled = scanSec > 0 || !n.nearScanTarget;
+    $('lbl-act-special').textContent = scanSec > 0 ? `${scanSec}ث` : 'فحص';
+  } else {
+    specBtn.classList.add('hidden');
+    ventBtn.classList.add('hidden');
+    sabBtn.classList.add('hidden');
+  }
+}
+
+/* ====== رسم المجسمات والـ Canvas 60fps ====== */
+function drawMonopolyFigurine(ctx, p, rx, ry, walkPhase, isLocal) {
+  const fig = getFigurine(p.figurineId);
+  const imgUrl = state.assets?.figurines?.[p.figurineId];
+  const customImg = imgUrl ? loadImageCached(imgUrl) : null;
+
+  ctx.save();
+  if (!p.alive) ctx.globalAlpha = 0.52;
+
+  const moving = Math.hypot(p.vx || 0, p.vy || 0) > 0.05;
+  const bob = moving ? Math.abs(Math.sin(walkPhase)) * -5 : 0;
+  const tilt = moving ? Math.sin(walkPhase) * 0.12 : 0;
+
+  // ظل المجسم على السجاد
+  ctx.fillStyle = 'rgba(26, 22, 18, 0.28)';
+  ctx.beginPath();
+  ctx.ellipse(rx, ry + 20, 18, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.translate(rx, ry + bob);
+  ctx.rotate(tilt);
+
+  if (customImg && customImg.complete && customImg.naturalWidth > 0) {
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.fillStyle = '#fffdf5';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = isLocal ? '#e9b949' : '#1a1612';
+    ctx.stroke();
+    ctx.clip();
+    ctx.drawImage(customImg, -22, -22, 44, 44);
+  } else {
+    // قاعدة مجسم مونوبولي الكرتوني
+    ctx.fillStyle = fig.color;
+    ctx.strokeStyle = '#1a1612';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(0, 0, 21, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // رسم الشكل المميز للمجسم
+    ctx.fillStyle = '#fffdf5';
+    ctx.font = '22px Cairo, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fig.icon, 0, 1);
+  }
+
+  ctx.restore();
+
+  // الاسم فوق الشخصية
+  ctx.save();
+  ctx.font = 'bold 13px Cairo, sans-serif';
+  ctx.textAlign = 'center';
+  const nameColor = p.revealedRole === 'thief'
+    ? '#c84632'
+    : p.revealedRole === 'accomplice'
+      ? '#84598e'
+      : '#1a1612';
+  const tagW = Math.max(54, ctx.measureText(p.name).width + 14);
+  ctx.fillStyle = 'rgba(249, 243, 226, 0.9)';
+  ctx.strokeStyle = '#1a1612';
+  ctx.lineWidth = 1.6;
+  ctx.fillRect(rx - tagW / 2, ry - 42, tagW, 18);
+  ctx.strokeRect(rx - tagW / 2, ry - 42, tagW, 18);
+  ctx.fillStyle = nameColor;
+  ctx.fillText(p.name, rx, ry - 32);
+
+  // فقاعة تعبير سريع فوق الشخصية
+  const emote = state.game?.lastEmotes?.[p.id];
+  if (emote && Date.now() - emote.at < 4000) {
+    const ew = Math.max(70, ctx.measureText(emote.text).width + 16);
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#1a1612';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(rx - ew / 2, ry - 68, ew, 22, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#1a1612';
+    ctx.font = 'bold 11px Cairo, sans-serif';
+    ctx.fillText(emote.text, rx, ry - 56);
+  }
+  ctx.restore();
+}
+
+function gameRenderLoop(ts) {
+  requestAnimationFrame(gameRenderLoop);
+  const g = state.game;
+  if (!g || g.phase === 'lobby' || !state.catalog) return;
+
+  const canvas = $('game-canvas');
+  const stage = canvas.parentElement;
+  if (canvas.width !== stage.clientWidth || canvas.height !== stage.clientHeight) {
+    canvas.width = stage.clientWidth;
+    canvas.height = stage.clientHeight;
+  }
+  const ctx = canvas.getContext('2d');
+  const now = Date.now();
+
+  // تحديث تنعيم مواقع اللاعبين
+  for (const p of g.players) {
+    const rp = state.renderPos[p.id] || { x: p.x, y: p.y, walkPhase: 0 };
+    rp.x += (p.x - rp.x) * 0.28;
+    rp.y += (p.y - rp.y) * 0.28;
+    if (Math.hypot(p.vx || 0, p.vy || 0) > 0.05) {
+      rp.walkPhase += 0.28;
+    } else {
+      rp.walkPhase = 0;
+    }
+    state.renderPos[p.id] = rp;
+  }
+
+  const me = g.me;
+  const myPos = state.renderPos[me.id] || { x: me.x, y: me.y };
+  const camX = myPos.x - canvas.width / 2;
+  const camY = myPos.y - canvas.height / 2;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#1a1612';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.save();
+  ctx.translate(-camX, -camY);
+
+  // أرضيات الغرف بأسلوب ورق الكوميكس القديم
   for (const r of state.catalog.rooms) {
-    for (const nId of r.neighbors) {
-      const key = [r.id, nId].sort().join('--');
-      if (drawn.has(key)) continue;
-      drawn.add(key);
-      const n = getRoom(nId);
-      linesHtml += `<line x1="${r.x}" y1="${r.y}" x2="${n.x}" y2="${n.y}" stroke="#1a1612" stroke-width="0.75" stroke-dasharray="1.8,1.1" stroke-opacity="0.75" />`;
+    ctx.fillStyle = r.color;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+
+    // مربعات بلاط خفيفة
+    ctx.strokeStyle = 'rgba(26, 22, 18, 0.07)';
+    ctx.lineWidth = 1;
+    for (let gx = r.x; gx < r.x + r.w; gx += 48) {
+      ctx.beginPath(); ctx.moveTo(gx, r.y); ctx.lineTo(gx, r.y + r.h); ctx.stroke();
+    }
+    for (let gy = r.y; gy < r.y + r.h; gy += 48) {
+      ctx.beginPath(); ctx.moveTo(r.x, gy); ctx.lineTo(r.x + r.w, gy); ctx.stroke();
+    }
+
+    // عنوان الغرفة
+    ctx.fillStyle = 'rgba(26, 22, 18, 0.45)';
+    ctx.font = 'bold 20px Lalezar, Cairo, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`${r.icon} ${r.name}`, r.x + r.w / 2, r.y + r.h / 2);
+  }
+
+  // الجدران الصلبة
+  ctx.fillStyle = '#2d251e';
+  ctx.strokeStyle = '#1a1612';
+  ctx.lineWidth = 2;
+  for (const w of state.catalog.walls) {
+    ctx.fillRect(w.x, w.y, w.w, w.h);
+    ctx.strokeRect(w.x, w.y, w.w, w.h);
+  }
+
+  // الأبواب المغلقة مؤقتاً
+  const lockedSet = new Set(g.lockedDoors || []);
+  for (const door of state.catalog.doors) {
+    if (lockedSet.has(door.id)) {
+      ctx.fillStyle = '#c84632';
+      ctx.fillRect(door.x, door.y, door.w, door.h);
+      ctx.strokeStyle = '#1a1612';
+      ctx.strokeRect(door.x, door.y, door.w, door.h);
     }
   }
-  svg.innerHTML = linesHtml;
 
-  const me = g.me;
-  const myPlayer = g.players.find((p) => p.id === state.session.playerId);
-  const canFreeMove = isMyTurn && me && !me.movedThisTurn && !state.inspectMode;
-  const reachable = canFreeMove ? new Set(me.reachableRooms) : new Set();
-
-  $('board-hint').textContent = state.inspectMode
-    ? '🔎 وضع التحقيق الصامت: انقر على أي غرفة لفحصها سراً'
-    : canFreeMove
-      ? '✨ دورك: انقر على غرفة مضاءة بالذهبي للتحرك خطوة مجانية، أو العب ورقة'
-      : isMyTurn
-        ? '🃏 يمكنك لعب ورقة من يدك أو الضغط على "إنهاء الدور"'
-        : 'راقب تحركات الضيوف واقرأ الأدلة...';
-
-  const layer = $('board-rooms-layer');
-  layer.innerHTML = state.catalog.rooms
-    .map((r) => {
-      const isLocked = g.lockedRooms.includes(r.id);
-      const isReachable = reachable.has(r.id);
-      const isMyRoom = myPlayer?.room === r.id;
-      const hasSealHere = !g.sealInfo.carried && g.sealInfo.room === r.id;
-      const escapeReady = r.isEscape && g.round >= g.escapeUnlockRound;
-      const occupants = g.players.filter((p) => p.room === r.id);
-
-      const classes = [
-        'room-node',
-        isReachable ? 'reachable' : '',
-        state.inspectMode ? 'inspectable' : '',
-        isLocked ? 'locked' : '',
-        isMyRoom ? 'my-room' : ''
-      ].filter(Boolean).join(' ');
-
-      return `
-        <div class="${classes}" style="left:${r.x}%; top:${r.y}%;" data-room-id="${r.id}">
-          <div class="room-title">${r.icon} ${esc(r.name)}</div>
-          <div class="room-badges">
-            ${isLocked ? '<span>🔒 مغلقة</span>' : ''}
-            ${hasSealHere ? '<span>👑 الختم</span>' : ''}
-            ${escapeReady ? '<span>🌙 هروب مفتوح</span>' : ''}
-            ${me?.objectiveRoom === r.id && !me.objectiveDone ? '<span>⭐ هدفك</span>' : ''}
-          </div>
-          <div class="room-tokens">
-            ${occupants.map((p) => renderTokenHtml(p.characterId, p.name)).join('')}
-          </div>
-        </div>
-      `;
-    })
-    .join('');
-
-  layer.querySelectorAll('.room-node').forEach((node) => {
-    node.addEventListener('click', () => {
-      const roomId = node.dataset.roomId;
-      if (state.inspectMode) {
-        state.inspectMode = false;
-        sendWs({ type: 'detective_inspect', roomId });
-        return;
-      }
-      if (reachable.has(roomId)) {
-        sendWs({ type: 'free_move', roomId });
-      }
-    });
-  });
-}
-
-function renderRolePanel(g) {
-  const me = g.me;
-  if (!me) return;
-  const info = ROLE_LABELS[me.role] || ROLE_LABELS.guest;
-  const char = getChar(g.players.find((p) => p.id === me.id)?.characterId);
-
-  let missionText = '';
-  if (me.role === 'thief') {
-    missionText = g.sealInfo.carried
-      ? `تحمل الختم الآن! اهرب عبر <strong>الشرفة السرية</strong> بدءاً من الجولة ${g.escapeUnlockRound} أو انجُ حتى الفجر.`
-      : `الختم في <strong>${getRoom(g.sealInfo.room)?.name || 'القصر'}</strong>. التقطه قبل الجولة ${g.guardSweepRound}!`;
-  } else if (me.role === 'accomplice') {
-    const thief = g.players.find((p) => p.id === me.thiefId);
-    missionText = `اللص الرئيسي هو <strong>${esc(thief?.name || '')}</strong>. ساعده على تضليل النبلاء!`;
-  } else if (me.role === 'detective') {
-    missionText = `استخدم قدرتك السرية وأوراق الأدلة لفضح اللص الرئيسي والتصويت ضدّه.`;
-  } else if (me.role === 'jester') {
-    missionText = `أنت <strong>المُضَلِّل</strong>! تصرّف بريبة لتجعلهم يصوّتون ضدك خطأً — إذا أُدنت تفوز وحدك فوراً!`;
-  } else {
-    missionText = me.objectiveDone
-      ? `تمت مهمتك الجانبية! ساعد الغرفة في كشف اللص.`
-      : `سرك: ${esc(me.alibi)} — زر <strong>${getRoom(me.objectiveRoom)?.name}</strong> لسحب ورقة إضافية.`;
+  // الفتحات السرية
+  for (const v of state.catalog.vents) {
+    ctx.fillStyle = '#3c3834';
+    ctx.strokeStyle = '#1a1612';
+    ctx.lineWidth = 2.5;
+    ctx.fillRect(v.x - 18, v.y - 14, 36, 28);
+    ctx.strokeRect(v.x - 18, v.y - 14, 36, 28);
+    ctx.strokeStyle = '#8b8378';
+    ctx.beginPath();
+    ctx.moveTo(v.x - 12, v.y - 4); ctx.lineTo(v.x + 12, v.y - 4);
+    ctx.moveTo(v.x - 12, v.y + 4); ctx.lineTo(v.x + 12, v.y + 4);
+    ctx.stroke();
   }
 
-  const jesterImg = me.role === 'jester' ? state.assets?.ui?.jesterBadge : null;
-  $('my-role-card').innerHTML = `
-    <div class="role-panel-head">
-      <span class="role-badge ${info.cls}">${info.title}</span>
-      ${jesterImg ? `<img class="role-emblem-img" src="${jesterImg}" alt="المضلل" decoding="async" />` : ''}
-    </div>
-    <p class="role-desc">${missionText}</p>
-    <p class="role-desc role-ability-line">
-      ${char.icon} <strong>${esc(char.name)}:</strong> ${esc(char.ability)}
-    </p>
-  `;
-}
-
-function renderLogs(g) {
-  const feed = $('log-feed');
-  const items = state.activeLogTab === 'private'
-    ? (g.me?.privateLogs || []).slice().reverse().map((l) => ({ ...l, type: 'private' }))
-    : (g.publicLogs || []).slice().reverse();
-
-  feed.innerHTML = items.length === 0
-    ? '<div class="hint-text">لا توجد سجلات بعد...</div>'
-    : items
-        .map((l) => `<div class="log-entry ${l.type}"><strong>[ج${l.round}]</strong> ${esc(l.text)}</div>`)
-        .join('');
-}
-
-function renderHand(g, isMyTurn) {
-  const me = g.me;
-  if (!me) return;
-
-  $('hand-count').textContent = me.hand.length;
-  $('turn-action-flags').textContent = isMyTurn
-    ? `الحركة: ${me.movedThisTurn ? 'تمت ✓' : 'متاحة'} • الورقة: ${me.playedThisTurn ? 'لُعبت ✓' : 'متاحة'}`
-    : '';
-
-  $('btn-end-turn').disabled = !isMyTurn;
-
-  const detBtn = $('btn-detective-inspect');
-  const showDet = me.role === 'detective';
-  detBtn.classList.toggle('hidden', !showDet);
-  if (showDet) {
-    $('detective-charges').textContent = me.detectiveCharges;
-    detBtn.disabled = !isMyTurn || me.detectiveCharges <= 0;
-    detBtn.textContent = state.inspectMode
-      ? 'إلغاء التحقيق'
-      : `🔎 تحقيق صامت (${me.detectiveCharges})`;
+  // نقاط التفاعل (الجرس، قاطع الشموع، السجل)
+  for (const st of state.catalog.stations) {
+    const highlight = st.id === 'power_switch' && g.blackoutActive;
+    ctx.fillStyle = highlight ? '#c84632' : '#f0c659';
+    ctx.strokeStyle = '#1a1612';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(st.x, st.y, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.font = 'bold 13px Cairo, sans-serif';
+    ctx.fillStyle = '#1a1612';
+    ctx.textAlign = 'center';
+    ctx.fillText(st.label, st.x, st.y + 38);
   }
 
-  const handEl = $('player-hand');
-  const myPlayer = g.players.find((p) => p.id === me.id);
-
-  handEl.innerHTML = me.hand
-    .map((card) => {
-      const def = getCardDef(card.id);
-      const isReactionOnly = def.targetType === 'reaction';
-      const silencedBlock = myPlayer?.silencedAccomplice && def.category === 'purple';
-      const playable = isMyTurn && !me.playedThisTurn && !isReactionOnly && !silencedBlock;
-
-      const frameImg = state.assets?.frames?.[def.category];
-      const artImg = state.assets?.cardArt?.[def.id];
-
-      return `
-        <div class="game-card cat-${def.category} ${playable ? '' : 'disabled'}" data-uid="${card.uid}" data-card-id="${def.id}">
-          ${frameImg ? `<img class="card-frame-img" src="${frameImg}" alt="" />` : ''}
-          <div class="card-art-box">
-            ${artImg ? `<img loading="lazy" decoding="async" src="${artImg}" alt="${esc(def.name)}" />` : def.icon}
-          </div>
-          <div class="card-name">${esc(def.name)}</div>
-          <div class="card-desc">${esc(def.description)}</div>
-        </div>
-      `;
-    })
-    .join('');
-
-  handEl.querySelectorAll('.game-card:not(.disabled)').forEach((el) => {
-    el.addEventListener('click', () => {
-      handleCardClick(el.dataset.uid, el.dataset.cardId);
-    });
-  });
-}
-
-function handleCardClick(cardUid, cardId) {
-  const def = getCardDef(cardId);
-  const g = state.game;
-  if (!def || !g) return;
-
-  if (def.targetType === 'none') {
-    sendWs({ type: 'play_card', cardUid });
-    return;
+  // محطات المهام
+  const myTaskIds = new Set((me.tasks || []).filter((t) => !t.done).map((t) => t.id));
+  for (const t of state.catalog.tasks) {
+    const isMine = myTaskIds.has(t.id);
+    ctx.fillStyle = isMine ? '#f0c659' : '#dfd4b8';
+    ctx.strokeStyle = '#1a1612';
+    ctx.lineWidth = isMine ? 3 : 2;
+    ctx.fillRect(t.x - 17, t.y - 17, 34, 34);
+    ctx.strokeRect(t.x - 17, t.y - 17, 34, 34);
+    ctx.font = '18px Cairo, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(t.icon, t.x, t.y + 1);
+    if (isMine) {
+      ctx.fillStyle = '#c84632';
+      ctx.font = 'bold 11px Cairo, sans-serif';
+      ctx.fillText('★ مهمة', t.x, t.y - 26);
+    }
   }
 
-  const modal = $('target-modal');
-  $('target-modal-title').textContent = `${def.icon} ${def.name}`;
-  $('target-modal-desc').textContent = def.description;
-  const list = $('target-modal-list');
+  // نطاق الرؤية (Fog of War)
+  const isEvil = me.role === 'thief' || me.role === 'accomplice';
+  const visionRadius = !me.alive || isEvil
+    ? 480
+    : g.blackoutActive
+      ? 175
+      : 390;
 
-  if (def.targetType === 'room') {
-    list.innerHTML = state.catalog.rooms
-      .map((r) => `<button class="target-btn" data-room="${r.id}"><span>${r.icon} ${esc(r.name)}</span><span>اختيار ←</span></button>`)
-      .join('');
-    list.querySelectorAll('[data-room]').forEach((btn) => {
+  // الجثث (الضيوف المُغمى عليهم) ضمن نطاق الرؤية
+  for (const b of g.bodies) {
+    if (Math.hypot(b.x - myPos.x, b.y - myPos.y) <= visionRadius + 30) {
+      ctx.fillStyle = '#e9b2a4';
+      ctx.strokeStyle = '#1a1612';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(b.x, b.y, 24, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = 'bold 13px Cairo, sans-serif';
+      ctx.fillStyle = '#c84632';
+      ctx.textAlign = 'center';
+      ctx.fillText(`💫 ${b.name}`, b.x, b.y - 20);
+    }
+  }
+
+  // الشخصيات ضمن نطاق الرؤية
+  for (const p of g.players) {
+    const rp = state.renderPos[p.id] || { x: p.x, y: p.y, walkPhase: 0 };
+    if (p.id === me.id || !me.alive || Math.hypot(rp.x - myPos.x, rp.y - myPos.y) <= visionRadius + 25) {
+      drawMonopolyFigurine(ctx, p, rp.x, rp.y, rp.walkPhase, p.id === me.id);
+    }
+  }
+
+  ctx.restore();
+
+  // طبقة ضباب الرؤية الكوميكسي حول اللاعب
+  const grad = ctx.createRadialGradient(
+    canvas.width / 2, canvas.height / 2, visionRadius * 0.55,
+    canvas.width / 2, canvas.height / 2, visionRadius
+  );
+  grad.addColorStop(0, 'rgba(26, 22, 18, 0)');
+  grad.addColorStop(1, g.blackoutActive && !isEvil && me.alive ? 'rgba(18, 14, 10, 0.94)' : 'rgba(26, 22, 18, 0.72)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // خريطة مصغرة أعلى اليسار
+  drawMiniMap(ctx, g, myPos);
+  updateActionButtons(g);
+}
+
+function drawMiniMap(ctx, g, myPos) {
+  const mw = 160;
+  const mh = 100;
+  const mx = 12;
+  const my = 12;
+  const sx = mw / state.catalog.world.width;
+  const sy = mh / state.catalog.world.height;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(249, 243, 226, 0.92)';
+  ctx.strokeStyle = '#1a1612';
+  ctx.lineWidth = 2.5;
+  ctx.fillRect(mx, my, mw, mh);
+  ctx.strokeRect(mx, my, mw, mh);
+
+  for (const r of state.catalog.rooms) {
+    ctx.strokeStyle = 'rgba(26, 22, 18, 0.45)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(mx + r.x * sx, my + r.y * sy, r.w * sx, r.h * sy);
+  }
+
+  // مهام اللاعب على الخريطة المصغرة
+  const myTaskIds = new Set((g.me?.tasks || []).filter((t) => !t.done).map((t) => t.id));
+  ctx.fillStyle = '#c84632';
+  for (const t of state.catalog.tasks) {
+    if (myTaskIds.has(t.id)) {
+      ctx.beginPath();
+      ctx.arc(mx + t.x * sx, my + t.y * sy, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // موقع اللاعب
+  ctx.fillStyle = '#2d8a4e';
+  ctx.strokeStyle = '#1a1612';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(mx + myPos.x * sx, my + myPos.y * sy, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/* ====== الألغاز المصغرة (Mini-Tasks) ====== */
+function openTaskPuzzle(taskDef) {
+  state.activeTaskModal = taskDef;
+  const modal = $('task-modal');
+  $('task-modal-title').textContent = `${taskDef.icon} ${taskDef.name}`;
+  const body = $('task-puzzle-body');
+  if (state.gearInterval) {
+    clearInterval(state.gearInterval);
+    state.gearInterval = null;
+  }
+
+  const finishTask = () => {
+    playTone(660, 0.16, 'triangle');
+    modal.classList.add('hidden');
+    state.activeTaskModal = null;
+    sendWs({ type: 'complete_task', taskId: taskDef.id });
+    showToast(`✅ أتممت "${taskDef.name}"!`, true);
+  };
+
+  if (taskDef.puzzleType === 'sequence' || taskDef.puzzleType === 'seal') {
+    $('task-modal-hint').textContent = 'اضغط القطع بالترتيب الصحيح من 1 إلى 4:';
+    const order = [1, 2, 3, 4].sort(() => Math.random() - 0.5);
+    let expected = 1;
+    body.innerHTML = `<div class="puzzle-grid">${order.map((n) => `<button class="puzzle-tile" data-num="${n}">قطعة #${n}</button>`).join('')}</div>`;
+    body.querySelectorAll('[data-num]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        modal.classList.add('hidden');
-        sendWs({ type: 'play_card', cardUid, targetRoomId: btn.dataset.room });
+        const val = Number(btn.dataset.num);
+        if (val === expected) {
+          btn.classList.add('solved');
+          btn.disabled = true;
+          playTone(440 + val * 60, 0.08);
+          expected += 1;
+          if (expected > 4) finishTask();
+        } else {
+          playTone(180, 0.15, 'sawtooth');
+          showToast('ترتيب خاطئ! ابدأ من 1.');
+          expected = 1;
+          body.querySelectorAll('[data-num]').forEach((b) => { b.classList.remove('solved'); b.disabled = false; });
+        }
       });
     });
-  } else {
-    const me = g.players.find((p) => p.id === state.session.playerId);
-    const myRoom = getRoom(me.room);
-    const candidates = g.players.filter((p) => {
-      if (p.id === me.id) return false;
-      if (def.targetType === 'nearby_player') {
-        return p.room === me.room || myRoom.neighbors.includes(p.room);
+  } else if (taskDef.puzzleType === 'gears') {
+    $('task-modal-hint').textContent = 'اضغط "تثبيت الترس" عندما يدخل المؤشر المنطقة الذهبية (3 مرات):';
+    let hits = 0;
+    let pos = 0;
+    let dir = 2.6;
+    body.innerHTML = `
+      <div class="gear-meter"><div class="gear-zone"></div><div id="gear-needle" class="gear-needle" style="left:0%"></div></div>
+      <button id="btn-gear-hit" class="btn btn-gold btn-lg">⚙️ تثبيت الترس (<span id="gear-hits">0</span>/3)</button>
+    `;
+    state.gearInterval = setInterval(() => {
+      pos += dir;
+      if (pos >= 96 || pos <= 0) dir *= -1;
+      const needle = $('gear-needle');
+      if (needle) needle.style.left = `${pos}%`;
+    }, 25);
+    $('btn-gear-hit').addEventListener('click', () => {
+      if (pos >= 36 && pos <= 62) {
+        hits += 1;
+        $('gear-hits').textContent = String(hits);
+        playTone(540, 0.1);
+        if (hits >= 3) {
+          clearInterval(state.gearInterval);
+          state.gearInterval = null;
+          finishTask();
+        }
+      } else {
+        playTone(190, 0.14, 'sawtooth');
+        showToast('خارج المنطقة الذهبية! حاول مجدداً.');
       }
-      return true;
     });
-
-    if (candidates.length === 0) {
-      showToast('لا يوجد لاعبون قريبون منك لتطبيق هذه الورقة.');
-      return;
-    }
-
-    list.innerHTML = candidates
-      .map((p) => {
-        const room = getRoom(p.room);
-        return `<button class="target-btn" data-player="${p.id}"><span>${esc(p.name)} (${room.icon} ${esc(room.name)})</span><span>اختيار ←</span></button>`;
-      })
-      .join('');
-    list.querySelectorAll('[data-player]').forEach((btn) => {
+  } else {
+    $('task-modal-hint').textContent = 'اضغط على جميع العلامات المضيئة (4) لإتمام المهمة:';
+    let left = 4;
+    const icons = ['🔥', '🧪', '🔑', '📜'];
+    body.innerHTML = `<div class="puzzle-grid">${icons.map((ic) => `<button class="puzzle-tile" data-tap="1">${ic} إتمام</button>`).join('')}</div>`;
+    body.querySelectorAll('[data-tap]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        modal.classList.add('hidden');
-        sendWs({ type: 'play_card', cardUid, targetPlayerId: btn.dataset.player });
+        btn.classList.add('solved');
+        btn.disabled = true;
+        playTone(520, 0.08);
+        left -= 1;
+        if (left <= 0) finishTask();
       });
     });
   }
@@ -618,67 +848,59 @@ function handleCardClick(cardUid, cardId) {
   modal.classList.remove('hidden');
 }
 
+/* ====== الاجتماعات ونهاية اللعبة ====== */
 function renderOverlays(g) {
-  // رد الفعل السريع
-  const rOverlay = $('reaction-overlay');
-  if (g.phase === 'reaction' && g.pendingReaction?.canCounter) {
-    const actor = g.players.find((p) => p.id === g.pendingReaction.playerId);
-    const card = getCardDef(g.pendingReaction.cardId);
-    $('reaction-text').textContent = `لعب ${actor?.name || 'لاعب'} ورقة "${card?.name || ''}". هل تريد إلغاءها بورقة "إشاعة كاذبة"؟`;
-    rOverlay.classList.remove('hidden');
+  const mOverlay = $('meeting-overlay');
+  if (g.phase === 'meeting' && g.meeting) {
+    $('meeting-reason').textContent = g.meeting.reason;
+    const list = $('meeting-vote-list');
+    const me = g.me;
+    const alreadyVoted = Boolean(g.meeting.myVote);
+
+    const voteCards = g.players
+      .filter((p) => p.alive)
+      .map((p) => {
+        const fig = getFigurine(p.figurineId);
+        const isVoted = g.meeting.myVote === p.id;
+        const hasVotedMark = g.meeting.votedIds.includes(p.id) ? '✓ صوّت' : '';
+        return `
+          <button class="target-btn ${isVoted ? 'voted' : ''}" data-vote="${p.id}" ${!me.alive || alreadyVoted ? 'disabled' : ''}>
+            <span>${fig.icon} ${esc(p.name)} <small class="hint-text">${hasVotedMark}</small></span>
+            <span>${isVoted ? 'تم اختياره' : 'طرد ⚖️'}</span>
+          </button>
+        `;
+      }).join('');
+
+    list.innerHTML = `
+      ${voteCards}
+      <button class="target-btn ${g.meeting.myVote === 'skip' ? 'voted' : ''}" data-vote="skip" ${!me.alive || alreadyVoted ? 'disabled' : ''}>
+        <span>امتناع عن التصويت</span>
+        <span>تخطي</span>
+      </button>
+    `;
+    list.querySelectorAll('[data-vote]').forEach((btn) => {
+      btn.addEventListener('click', () => sendWs({ type: 'cast_vote', suspectId: btn.dataset.vote }));
+    });
+
+    $('meeting-chat-feed').innerHTML = (g.meeting.chat || [])
+      .map((c) => `<div><strong>${esc(c.name)}:</strong> ${esc(c.text)}</div>`)
+      .join('') || '<span class="hint-text">ناقشوا الأدلة على ديسكورد أو اكتبوا هنا...</span>';
+
+    mOverlay.classList.remove('hidden');
+    $('task-modal').classList.add('hidden');
+    $('sabotage-modal').classList.add('hidden');
   } else {
-    rOverlay.classList.add('hidden');
+    mOverlay.classList.add('hidden');
   }
 
-  // التصويت
-  const vOverlay = $('voting-overlay');
-  if (g.phase === 'voting' && g.voting) {
-    const me = g.players.find((p) => p.id === state.session.playerId);
-    $('voting-reason').textContent = g.voting.reason;
-    const opts = $('voting-options');
-    const alreadyVoted = Boolean(g.voting.myVote);
-    const silenced = me?.silencedAccomplice;
-
-    if (silenced) {
-      opts.innerHTML = '<p class="hint-text">أنت شريك ظل مكشوف ولا يحق لك التصويت.</p>';
-    } else if (alreadyVoted) {
-      opts.innerHTML = `<p class="hint-text">تم تسجيل صوتك! بانتظار بقية الضيوف (${g.voting.votedIds.length}/${g.players.filter((p) => !p.silencedAccomplice).length})...</p>`;
-    } else {
-      const playerBtns = g.players
-        .filter((p) => !p.cleared && !p.silencedAccomplice)
-        .map((p) => {
-          const char = getChar(p.characterId);
-          return `<button class="target-btn" data-vote="${p.id}"><span>${char.icon} ${esc(p.name)}</span><span>اتهام ⚖️</span></button>`;
-        })
-        .join('');
-      opts.innerHTML = `${playerBtns}<button class="target-btn" data-vote="skip"><span>امتناع عن التصويت</span><span>تخطي</span></button>`;
-      opts.querySelectorAll('[data-vote]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          sendWs({ type: 'cast_vote', suspectId: btn.dataset.vote });
-        });
-      });
-    }
-    vOverlay.classList.remove('hidden');
-  } else {
-    vOverlay.classList.add('hidden');
-  }
-
-  // نهاية اللعبة
   const endOverlay = $('gameover-overlay');
   if (g.phase === 'ended' && g.winner) {
     const team = g.winner.team;
-    const jesterWinImg = team === 'jester' ? state.assets?.ui?.jesterBadge : null;
-    if (jesterWinImg) {
-      $('gameover-badge').innerHTML = `<img class="gameover-badge-img" src="${jesterWinImg}" alt="فوز المضلل" />`;
+    const jesterImg = team === 'jester' ? state.assets?.ui?.jesterBadge : null;
+    if (jesterImg) {
+      $('gameover-badge').innerHTML = `<img class="gameover-badge-img" src="${jesterImg}" alt="فوز المضلل" />`;
     } else {
       $('gameover-badge').textContent = team === 'guests' ? '👑⚖️' : team === 'jester' ? '🎭🃏' : '🌑🗡️';
-    }
-    const replayBanner = $('replay-banner-img');
-    if (state.assets?.ui?.replayBanner) {
-      replayBanner.src = state.assets.ui.replayBanner;
-      replayBanner.classList.remove('hidden');
-    } else {
-      replayBanner.classList.add('hidden');
     }
     $('gameover-title').textContent = team === 'guests'
       ? 'انتصر الضيوف والمحقق!'
@@ -687,16 +909,20 @@ function renderOverlays(g) {
         : 'انتصر اللص وفريق الظلال!';
     $('gameover-reason').textContent = g.winner.reason;
 
-    const origRoom = g.sealInfo.originalRoom ? getRoom(g.sealInfo.originalRoom)?.name : 'غير معروف';
-    $('gameover-reveal').innerHTML = `
-      <div class="reveal-row"><span>مكان الختم الأصلي:</span><strong>${esc(origRoom)}</strong></div>
-      ${g.players.map((p) => {
-        const r = ROLE_LABELS[p.revealedRole] || ROLE_LABELS.guest;
-        return `<div class="reveal-row"><span>${esc(p.name)}</span><strong>${r.title}</strong></div>`;
-      }).join('')}
-    `;
+    const banner = $('replay-banner-img');
+    if (state.assets?.ui?.replayBanner) {
+      banner.src = state.assets.ui.replayBanner;
+      banner.classList.remove('hidden');
+    } else {
+      banner.classList.add('hidden');
+    }
 
-    const replayKey = `${g.code}_${g.round}_${g.timeline?.length || 0}`;
+    $('gameover-reveal').innerHTML = g.players.map((p) => {
+      const r = ROLE_LABELS[p.revealedRole] || ROLE_LABELS.guest;
+      return `<div class="reveal-row"><span>${esc(p.name)}</span><strong>${r.title}</strong></div>`;
+    }).join('');
+
+    const replayKey = `${g.code}_${g.timeline?.length || 0}`;
     if (state.lastReplayKey !== replayKey) {
       state.lastReplayKey = replayKey;
       startMysteryReplay(g);
@@ -717,10 +943,7 @@ function renderOverlays(g) {
 }
 
 function startMysteryReplay(g) {
-  if (state.replayTimer) {
-    clearInterval(state.replayTimer);
-    state.replayTimer = null;
-  }
+  if (state.replayTimer) clearInterval(state.replayTimer);
   const events = g.timeline || [];
   const roomsEl = $('replay-rooms');
   const tokensEl = $('replay-tokens');
@@ -728,128 +951,133 @@ function startMysteryReplay(g) {
   const captionEl = $('replay-caption');
 
   roomsEl.innerHTML = state.catalog.rooms
-    .map((r) => `<div class="replay-room-label" style="left:${r.x}%; top:${r.y}%">${r.icon} ${esc(r.name)}</div>`)
+    .filter((r) => !r.id.includes('hall') || r.id === 'grand_hall')
+    .map((r) => `<div class="replay-room-label" style="left:${((r.x + r.w / 2) / 1600) * 100}%; top:${((r.y + r.h / 2) / 1000) * 100}%">${r.icon} ${esc(r.name)}</div>`)
     .join('');
 
-  const positions = Object.fromEntries(g.players.map((p) => [p.id, 'grand_hall']));
   const thief = g.players.find((p) => p.revealedRole === 'thief');
-  const thiefTrail = [{ x: getRoom('grand_hall').x, y: getRoom('grand_hall').y }];
+  const thiefPts = [];
 
-  tokensEl.innerHTML = g.players
-    .map((p) => {
-      const char = getChar(p.characterId);
-      const custom = state.assets?.characters?.[p.characterId]?.portrait;
-      const isThief = thief && p.id === thief.id;
-      return `<div id="rep-tok-${p.id}" class="replay-token ${isThief ? 'is-thief' : ''}" style="left:50%; top:52%" title="${esc(p.name)}">${custom ? `<img src="${custom}" alt="${esc(p.name)}" />` : char.icon}</div>`;
-    })
-    .join('');
+  tokensEl.innerHTML = g.players.map((p) => {
+    const fig = getFigurine(p.figurineId);
+    const isThief = thief && p.id === thief.id;
+    return `<div id="rep-tok-${p.id}" class="replay-token ${isThief ? 'is-thief' : ''}" style="left:50%; top:50%">${fig.icon}</div>`;
+  }).join('');
 
   svgEl.innerHTML = '';
   if (events.length === 0) {
-    captionEl.textContent = g.winner?.reason || 'انتهت المأدبة.';
+    captionEl.textContent = g.winner?.reason || 'انتهت المطاردة.';
     return;
   }
 
   let idx = 0;
-  const stepMs = Math.max(240, Math.min(650, Math.floor(5500 / events.length)));
+  const stepMs = Math.max(180, Math.min(550, Math.floor(5500 / events.length)));
 
-  const renderStep = () => {
+  const step = () => {
     if (idx >= events.length) {
       clearInterval(state.replayTimer);
       state.replayTimer = null;
       return;
     }
     const ev = events[idx++];
-    if (ev.playerId && ev.roomId && getRoom(ev.roomId)) {
-      positions[ev.playerId] = ev.roomId;
-      const r = getRoom(ev.roomId);
-      const sameRoom = Object.entries(positions).filter(([, rId]) => rId === ev.roomId);
-      sameRoom.forEach(([pid], slot) => {
-        const tok = $(`rep-tok-${pid}`);
-        if (tok) {
-          const offset = (slot - (sameRoom.length - 1) / 2) * 4.5;
-          tok.style.left = `${Math.min(92, Math.max(8, r.x + offset))}%`;
-          tok.style.top = `${Math.min(90, Math.max(10, r.y + 8))}%`;
-        }
-      });
-
+    if (ev.playerId && typeof ev.x === 'number' && typeof ev.y === 'number') {
+      const tok = $(`rep-tok-${ev.playerId}`);
+      if (tok) {
+        tok.style.left = `${(ev.x / 1600) * 100}%`;
+        tok.style.top = `${(ev.y / 1000) * 100}%`;
+      }
       if (ev.isThief) {
-        thiefTrail.push({ x: r.x, y: r.y });
-        if (thiefTrail.length > 1) {
-          const pts = thiefTrail.map((pt) => `${pt.x},${pt.y}`).join(' ');
-          svgEl.innerHTML = `<polyline points="${pts}" fill="none" stroke="#c84632" stroke-width="1.4" stroke-dasharray="2.2,1.3" />`;
+        thiefPts.push(`${ev.x},${ev.y}`);
+        if (thiefPts.length > 1) {
+          svgEl.innerHTML = `<polyline points="${thiefPts.join(' ')}" fill="none" stroke="#c84632" stroke-width="10" stroke-dasharray="18,12" />`;
         }
       }
     }
-    captionEl.textContent = `[ج${ev.round}] ${ev.text}`;
+    captionEl.textContent = ev.text || 'تحرك في القصر...';
   };
 
-  renderStep();
-  state.replayTimer = setInterval(renderStep, stepMs);
+  step();
+  state.replayTimer = setInterval(step, stepMs);
+}
+
+/* ====== مدخلات الحركة (لوحة المفاتيح + عصا اللمس) ====== */
+function syncInputVelocity() {
+  let kx = 0;
+  let ky = 0;
+  if (state.keys.ArrowRight || state.keys.KeyD) kx += 1;
+  if (state.keys.ArrowLeft || state.keys.KeyA) kx -= 1;
+  if (state.keys.ArrowDown || state.keys.KeyS) ky += 1;
+  if (state.keys.ArrowUp || state.keys.KeyW) ky -= 1;
+
+  const vx = kx !== 0 ? kx : state.joyVec.vx;
+  const vy = ky !== 0 ? ky : state.joyVec.vy;
+  const mag = Math.hypot(vx, vy);
+  const nx = mag > 1 ? vx / mag : vx;
+  const ny = mag > 1 ? vy / mag : vy;
+
+  const now = Date.now();
+  const changed = Math.abs(nx - state.lastSentVec.vx) > 0.08 || Math.abs(ny - state.lastSentVec.vy) > 0.08;
+  if (state.game?.phase === 'playing' && (changed || (mag > 0.05 && now - state.lastMoveSentAt > 120))) {
+    state.lastSentVec = { vx: nx, vy: ny };
+    state.lastMoveSentAt = now;
+    sendWs({ type: 'move', vx: nx, vy: ny });
+  }
+}
+
+function setupJoystick() {
+  const zone = $('joystick-zone');
+  const knob = $('joystick-knob');
+  let active = false;
+
+  const updateFromPointer = (clientX, clientY) => {
+    const rect = zone.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width * 0.42;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const distP = Math.hypot(dx, dy);
+    const clamped = Math.min(maxR, distP);
+    const angle = Math.atan2(dy, dx);
+    const kx = Math.cos(angle) * clamped;
+    const ky = Math.sin(angle) * clamped;
+    knob.style.transform = `translate(calc(-50% + ${kx}px), calc(-50% + ${ky}px))`;
+    state.joyVec = { vx: kx / maxR, vy: ky / maxR };
+    syncInputVelocity();
+  };
+
+  const resetJoy = () => {
+    active = false;
+    knob.style.transform = 'translate(-50%, -50%)';
+    state.joyVec = { vx: 0, vy: 0 };
+    syncInputVelocity();
+  };
+
+  zone.addEventListener('pointerdown', (e) => {
+    active = true;
+    zone.setPointerCapture(e.pointerId);
+    updateFromPointer(e.clientX, e.clientY);
+  });
+  zone.addEventListener('pointermove', (e) => {
+    if (active) updateFromPointer(e.clientX, e.clientY);
+  });
+  zone.addEventListener('pointerup', resetJoy);
+  zone.addEventListener('pointercancel', resetJoy);
 }
 
 function renderAssetsChecklist() {
   if (!state.assets || !state.catalog) return;
-  const items = [
-    { label: 'لوح القصر', path: 'assets/board/palace-map.webp', loaded: Boolean(state.assets.board) },
-    { label: 'ظهر البطاقة', path: 'assets/cards/card-back.webp', loaded: Boolean(state.assets.cardBack) },
-    ...['blue', 'gold', 'purple', 'red'].map((cat) => ({
-      label: `إطار الفئة (${cat})`,
-      path: `assets/cards/frames/${cat}.png`,
-      loaded: Boolean(state.assets.frames[cat])
-    })),
-    ...state.catalog.characters.map((c) => ({
-      label: `شخصية: ${c.name}`,
-      path: `assets/characters/${c.id}_portrait.webp`,
-      loaded: Boolean(state.assets.characters[c.id]?.portrait)
-    })),
-    ...state.catalog.cards.map((card) => ({
-      label: `رسمة ورقة: ${card.name}`,
-      path: `assets/cards/art/${card.id}.webp`,
-      loaded: Boolean(state.assets.cardArt[card.id])
-    }))
-  ];
-
-  $('assets-checklist').innerHTML = items
-    .map((it) => `
-      <div class="asset-item">
-        <div>${it.loaded ? '✅ مُحمّل بنجاح' : '⬜ يستخدم التصميم المؤقت'} — <strong>${esc(it.label)}</strong></div>
-        <code>public/${it.path}</code>
-      </div>
-    `)
-    .join('');
-}
-
-function startUiTimers() {
-  setInterval(() => {
-    const g = state.game;
-    if (!g) return;
-    const now = Date.now();
-
-    if (g.phase === 'playing' && g.turnDeadline) {
-      const sec = Math.max(0, Math.ceil((g.turnDeadline - now) / 1000));
-      $('turn-timer').textContent = `${sec}ث`;
-    }
-    if (g.phase === 'reaction' && g.pendingReaction) {
-      const pct = Math.max(0, Math.min(100, ((g.pendingReaction.expiresAt - now) / 5000) * 100));
-      $('reaction-timer-fill').style.width = `${pct}%`;
-    }
-    if (g.phase === 'voting' && g.voting) {
-      const sec = Math.max(0, Math.ceil((g.voting.expiresAt - now) / 1000));
-      $('voting-timer').textContent = String(sec);
-    }
-  }, 200);
+  $('assets-checklist').innerHTML = state.catalog.figurines.map((f) => {
+    const loaded = Boolean(state.assets.figurines?.[f.id]);
+    return `<div class="asset-item"><div>${loaded ? '✅ مخصص' : '🎨 رسم 2D مدمج'} — <strong>${esc(f.name)}</strong></div><code>public/assets/figurines/${f.id}.webp</code></div>`;
+  }).join('');
 }
 
 function setupEventListeners() {
   const savedName = localStorage.getItem('bos_name');
   if (savedName) $('input-name').value = savedName;
-
-  const urlParams = new URLSearchParams(location.search);
-  const roomFromUrl = urlParams.get('room');
-  if (roomFromUrl) {
-    $('input-room-code').value = roomFromUrl.toUpperCase();
-  }
+  const roomFromUrl = new URLSearchParams(location.search).get('room');
+  if (roomFromUrl) $('input-room-code').value = roomFromUrl.toUpperCase();
 
   $('btn-create-room').addEventListener('click', async () => {
     const name = $('input-name').value.trim();
@@ -860,7 +1088,7 @@ function setupEventListeners() {
       const { roomCode } = await res.json();
       connectWs(roomCode, () => sendWs({ type: 'create_room', code: roomCode, playerName: name, token: state.session.token }));
     } catch {
-      showToast('تعذر إنشاء الغرفة، حاول مجدداً.');
+      showToast('تعذر إنشاء الغرفة.');
     }
   });
 
@@ -877,67 +1105,75 @@ function setupEventListeners() {
     const url = `${location.origin}?room=${state.session.roomCode}`;
     try {
       await navigator.clipboard.writeText(url);
-      showToast('تم نسخ رابط الدعوة لأصدقائك!', true);
+      showToast('تم نسخ رابط الدعوة!', true);
     } catch {
-      showToast(`شارك هذا الكود: ${state.session.roomCode}`, true);
+      showToast(`الكود: ${state.session.roomCode}`, true);
     }
   });
 
   $('btn-add-bot').addEventListener('click', () => sendWs({ type: 'add_bot' }));
-  $('select-max-rounds').addEventListener('change', () => {
-    sendWs({
-      type: 'update_settings',
-      settings: {
-        maxRounds: Number($('select-max-rounds').value),
-        turnSeconds: Number($('select-turn-seconds').value)
-      }
-    });
+  const sendSettings = () => sendWs({
+    type: 'update_settings',
+    settings: {
+      meetingSeconds: Number($('select-meeting-sec').value),
+      killCooldown: Number($('select-kill-cd').value),
+      tasksPerPlayer: Number($('select-tasks-count').value)
+    }
   });
-  $('select-turn-seconds').addEventListener('change', () => {
-    sendWs({
-      type: 'update_settings',
-      settings: {
-        maxRounds: Number($('select-max-rounds').value),
-        turnSeconds: Number($('select-turn-seconds').value)
-      }
-    });
-  });
+  $('select-meeting-sec').addEventListener('change', sendSettings);
+  $('select-kill-cd').addEventListener('change', sendSettings);
+  $('select-tasks-count').addEventListener('change', sendSettings);
 
   $('btn-start-game').addEventListener('click', () => sendWs({ type: 'start_game' }));
-  $('btn-end-turn').addEventListener('click', () => {
-    state.inspectMode = false;
-    sendWs({ type: 'end_turn' });
-  });
-
-  $('btn-detective-inspect').addEventListener('click', () => {
-    state.inspectMode = !state.inspectMode;
-    renderAll();
-  });
-
-  $('btn-counter-yes').addEventListener('click', () => sendWs({ type: 'respond_reaction', counter: true }));
-  $('btn-counter-no').addEventListener('click', () => sendWs({ type: 'respond_reaction', counter: false }));
-  $('btn-cancel-target').addEventListener('click', () => $('target-modal').classList.add('hidden'));
-  $('btn-back-lobby').addEventListener('click', () => sendWs({ type: 'reset_to_lobby' }));
-  $('btn-replay-again').addEventListener('click', () => {
-    if (state.game && state.game.phase === 'ended') startMysteryReplay(state.game);
-  });
-
-  $('tab-private').addEventListener('click', () => {
-    state.activeLogTab = 'private';
-    $('tab-private').classList.add('active');
-    $('tab-public').classList.remove('active');
-    if (state.game) renderLogs(state.game);
-  });
-  $('tab-public').addEventListener('click', () => {
-    state.activeLogTab = 'public';
-    $('tab-public').classList.add('active');
-    $('tab-private').classList.remove('active');
-    if (state.game) renderLogs(state.game);
-  });
-
+  $('btn-toggle-tasks').addEventListener('click', () => $('hud-drawer').classList.toggle('collapsed'));
   $('btn-sound-toggle').addEventListener('click', () => {
     state.soundEnabled = !state.soundEnabled;
     $('btn-sound-toggle').textContent = state.soundEnabled ? '🔊' : '🔇';
+  });
+
+  // أزرار اللعب الحي
+  $('btn-act-use').addEventListener('click', () => {
+    const g = state.game;
+    if (!g) return;
+    const n = getNearbyInteractables(g);
+    if (n.nearSwitch) sendWs({ type: 'fix_lights' });
+    else if (n.nearTask) openTaskPuzzle(n.nearTask.def);
+    else if (n.nearLedger) sendWs({ type: 'read_ledger' });
+  });
+  $('btn-act-report').addEventListener('click', () => sendWs({ type: 'report_or_bell' }));
+  $('btn-act-special').addEventListener('click', () => {
+    const role = state.game?.me?.role;
+    if (role === 'detective') sendWs({ type: 'detective_scan' });
+    else sendWs({ type: 'strike' });
+  });
+  $('btn-act-vent').addEventListener('click', () => sendWs({ type: 'use_vent' }));
+  $('btn-act-sabotage').addEventListener('click', () => $('sabotage-modal').classList.remove('hidden'));
+
+  document.querySelectorAll('[data-sabotage]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      $('sabotage-modal').classList.add('hidden');
+      sendWs({ type: 'sabotage', kind: btn.dataset.sabotage });
+    });
+  });
+
+  $('btn-close-task').addEventListener('click', () => {
+    if (state.gearInterval) clearInterval(state.gearInterval);
+    $('task-modal').classList.add('hidden');
+  });
+
+  $('btn-send-chat').addEventListener('click', () => {
+    const txt = $('input-meeting-chat').value.trim();
+    if (!txt) return;
+    $('input-meeting-chat').value = '';
+    sendWs({ type: 'meeting_chat', text: txt });
+  });
+  $('input-meeting-chat').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('btn-send-chat').click();
+  });
+
+  $('btn-back-lobby').addEventListener('click', () => sendWs({ type: 'reset_to_lobby' }));
+  $('btn-replay-again').addEventListener('click', () => {
+    if (state.game?.phase === 'ended') startMysteryReplay(state.game);
   });
 
   document.querySelectorAll('[data-open-modal]').forEach((btn) => {
@@ -951,25 +1187,54 @@ function setupEventListeners() {
     const res = await fetch('/api/assets-manifest');
     state.assets = await res.json();
     renderAssetsChecklist();
-    if (state.game) renderAll();
-    showToast('تم فحص وتحديث التصاميم!', true);
+    if (state.game) renderUI();
+    showToast('تم فحص التصاميم!', true);
   });
 
-  // تعبيرات سريعة
   $('emotes-bar').innerHTML = state.catalog.emotes
     .map((e) => `<button class="emote-btn" data-emote="${e.id}">${esc(e.text)}</button>`)
     .join('');
   $('emotes-bar').querySelectorAll('[data-emote]').forEach((btn) => {
     btn.addEventListener('click', () => sendWs({ type: 'send_emote', emoteId: btn.dataset.emote }));
   });
+
+  // لوحة المفاتيح
+  window.addEventListener('keydown', (e) => {
+    if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+    state.keys[e.code] = true;
+    syncInputVelocity();
+    if (state.game?.phase === 'playing') {
+      if (e.code === 'Space') { e.preventDefault(); $('btn-act-use').click(); }
+      if (e.code === 'KeyR') $('btn-act-report').click();
+      if (e.code === 'KeyQ') $('btn-act-special').click();
+      if (e.code === 'KeyE') $('btn-act-vent').click();
+    }
+  });
+  window.addEventListener('keyup', (e) => {
+    state.keys[e.code] = false;
+    syncInputVelocity();
+  });
+
+  setupJoystick();
+
+  // مؤقت الاجتماع
+  setInterval(() => {
+    const g = state.game;
+    if (g?.phase === 'meeting' && g.meeting) {
+      const sec = Math.max(0, Math.ceil((g.meeting.expiresAt - Date.now()) / 1000));
+      $('meeting-timer').textContent = String(sec);
+    }
+    if (g?.phase === 'playing') {
+      updateActionButtons(g);
+    }
+  }, 250);
 }
 
 async function init() {
   await fetchCatalogAndAssets();
   setupEventListeners();
-  startUiTimers();
+  requestAnimationFrame(gameRenderLoop);
 
-  // محاولة استعادة الجلسة تلقائياً إذا كان الكود في الرابط ومطابقاً للجلسة المحفوظة
   const urlRoom = new URLSearchParams(location.search).get('room');
   const savedRoom = localStorage.getItem('bos_room');
   if (urlRoom && savedRoom === urlRoom.toUpperCase() && state.session.token) {

@@ -1,12 +1,19 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  CARD_DEFINITIONS,
-  CHARACTERS,
+  DOORS,
+  FIGURINES,
+  PLAYER_RADIUS,
   QUICK_EMOTES,
-  ROOMS
+  ROOMS,
+  STATIONS,
+  TASKS,
+  VENTS,
+  WALLS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH
 } from './game/constants.js';
 import { GameRoom } from './game/engine.js';
-import { runBotAction } from './game/bots.js';
+import { runBotsTick } from './game/bots.js';
 import assetManifest from '../public/assets/manifest.json' with { type: 'json' };
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -17,26 +24,12 @@ function randomCode() {
   return Array.from(bytes, (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
 }
 
-function needsBotAction(room) {
-  if (!room) return false;
-  if (room.phase === 'playing') return Boolean(room.getCurrentPlayer()?.isBot);
-  if (room.phase === 'reaction' && room.pendingReaction) {
-    return room.pendingReaction.eligibleIds.some((id) => {
-      const p = room.getPlayer(id);
-      return p && p.isBot && !room.pendingReaction.passedIds.includes(id);
-    });
-  }
-  if (room.phase === 'voting' && room.voting) {
-    return room.players.some((p) => p.isBot && !p.silencedAccomplice && !room.voting.votes[p.id]);
-  }
-  return false;
-}
-
 export class GameRoomDO extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.room = null;
     this.roomCode = null;
+    this.lastPersistAt = 0;
     ctx.blockConcurrencyWhile(async () => {
       const saved = await ctx.storage.get('room');
       if (saved) {
@@ -51,15 +44,11 @@ export class GameRoomDO extends DurableObject {
     if (url.pathname === '/internal/exists') {
       return Response.json({ exists: Boolean(this.room) });
     }
-
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Expected WebSocket', { status: 426 });
     }
-
     const codeParam = url.searchParams.get('room');
-    if (codeParam) {
-      this.roomCode = codeParam.trim().toUpperCase();
-    }
+    if (codeParam) this.roomCode = codeParam.trim().toUpperCase();
 
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
@@ -67,9 +56,13 @@ export class GameRoomDO extends DurableObject {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  async persistAndSchedule() {
+  async broadcastAndSchedule(forcePersist = true) {
     if (!this.room) return;
-    await this.ctx.storage.put('room', this.room.toJSON());
+    const now = Date.now();
+    if (forcePersist || now - this.lastPersistAt > 1200) {
+      this.lastPersistAt = now;
+      await this.ctx.storage.put('room', this.room.toJSON());
+    }
 
     for (const ws of this.ctx.getWebSockets()) {
       const meta = ws.deserializeAttachment();
@@ -85,23 +78,21 @@ export class GameRoomDO extends DurableObject {
       }
     }
 
-    const candidates = [];
-    const now = Date.now();
-    if (this.room.phase === 'playing' && this.room.turnDeadline) {
-      candidates.push(this.room.turnDeadline);
-    }
-    if (this.room.phase === 'reaction' && this.room.pendingReaction) {
-      candidates.push(this.room.pendingReaction.expiresAt);
-    }
-    if (this.room.phase === 'voting' && this.room.voting) {
-      candidates.push(this.room.voting.expiresAt);
-    }
-    if (needsBotAction(this.room)) {
-      candidates.push(now + 900);
-    }
-
-    if (candidates.length > 0) {
-      await this.ctx.storage.setAlarm(Math.min(...candidates));
+    if (this.room.phase === 'playing') {
+      const anyConnected = this.ctx.getWebSockets().length > 0;
+      if (anyConnected) {
+        await this.ctx.storage.setAlarm(now + 100);
+      } else {
+        await this.ctx.storage.deleteAlarm();
+      }
+    } else if (this.room.phase === 'meeting' && this.room.meeting) {
+      const hasUnvotedBot = this.room.players.some(
+        (p) => p.isBot && p.alive && !this.room.meeting.votes[p.id]
+      );
+      const nextAt = hasUnvotedBot
+        ? Math.min(this.room.meeting.expiresAt, now + 900)
+        : this.room.meeting.expiresAt;
+      await this.ctx.storage.setAlarm(nextAt);
     } else {
       await this.ctx.storage.deleteAlarm();
     }
@@ -121,7 +112,6 @@ export class GameRoomDO extends DurableObject {
         const code = String(msg.code || this.roomCode || '').trim().toUpperCase();
         if (!code) throw new Error('كود الغرفة مفقود.');
         if (this.room) {
-          // إعادة اتصال في حال وُجدت الغرفة لنفس الرمز
           const existing = msg.token ? this.room.players.find((p) => p.token === msg.token) : null;
           if (!existing) throw new Error('هذه الغرفة موجودة بالفعل.');
           existing.connected = true;
@@ -132,7 +122,7 @@ export class GameRoomDO extends DurableObject {
             playerId: existing.id,
             token: existing.token
           }));
-          await this.persistAndSchedule();
+          await this.broadcastAndSchedule(true);
           return;
         }
         this.roomCode = code;
@@ -145,15 +135,14 @@ export class GameRoomDO extends DurableObject {
           playerId: host.id,
           token: host.token
         }));
-        await this.persistAndSchedule();
+        await this.broadcastAndSchedule(true);
         return;
       }
 
       if (msg.type === 'join_room') {
         const code = String(msg.code || this.roomCode || '').trim().toUpperCase();
-        if (!this.room) {
-          throw new Error(`لم يتم العثور على غرفة بالكود "${code}".`);
-        }
+        if (!this.room) throw new Error(`لم يتم العثور على غرفة بالكود "${code}".`);
+
         let player = msg.token ? this.room.players.find((p) => p.token === msg.token) : null;
         if (player) {
           player.connected = true;
@@ -167,7 +156,7 @@ export class GameRoomDO extends DurableObject {
           playerId: player.id,
           token: player.token
         }));
-        await this.persistAndSchedule();
+        await this.broadcastAndSchedule(true);
         return;
       }
 
@@ -177,9 +166,11 @@ export class GameRoomDO extends DurableObject {
       }
 
       const pid = meta.playerId;
+      let forcePersist = true;
+
       switch (msg.type) {
-        case 'select_character':
-          this.room.selectCharacter(pid, msg.characterId);
+        case 'select_figurine':
+          this.room.selectFigurine(pid, msg.figurineId);
           break;
         case 'update_settings':
           this.room.updateSettings(pid, msg.settings || {});
@@ -195,29 +186,44 @@ export class GameRoomDO extends DurableObject {
         case 'start_game':
           this.room.startGame(pid);
           break;
-        case 'free_move':
-          this.room.freeMove(pid, msg.roomId);
+        case 'move':
+          this.room.setVelocity(pid, Number(msg.vx) || 0, Number(msg.vy) || 0);
+          // التحديث يتم عبر الإنذار الدوري لتقليل الكتابة الفورية
+          return;
+        case 'complete_task':
+          this.room.completeTask(pid, msg.taskId);
           break;
-        case 'detective_inspect':
-          this.room.detectiveInspect(pid, msg.roomId);
+        case 'strike':
+          this.room.strikePlayer(pid, msg.targetId || null);
           break;
-        case 'play_card':
-          this.room.playCard(pid, msg.cardUid, {
-            targetPlayerId: msg.targetPlayerId || null,
-            targetRoomId: msg.targetRoomId || null
-          });
+        case 'use_vent':
+          this.room.useVent(pid);
           break;
-        case 'respond_reaction':
-          this.room.respondReaction(pid, Boolean(msg.counter));
+        case 'sabotage':
+          this.room.triggerSabotage(pid, msg.kind);
+          break;
+        case 'fix_lights':
+          this.room.fixLights(pid);
+          break;
+        case 'read_ledger':
+          this.room.readLedger(pid);
+          break;
+        case 'detective_scan':
+          this.room.detectiveScan(pid, msg.targetId || null);
+          break;
+        case 'report_or_bell':
+          this.room.reportOrBell(pid);
+          break;
+        case 'meeting_chat':
+          this.room.sendMeetingChat(pid, msg.text);
+          forcePersist = false;
           break;
         case 'cast_vote':
           this.room.castVote(pid, msg.suspectId);
           break;
-        case 'end_turn':
-          this.room.endTurn(pid);
-          break;
         case 'send_emote':
           this.room.sendEmote(pid, msg.emoteId);
+          forcePersist = false;
           break;
         case 'reset_to_lobby':
           this.room.resetToLobby(pid);
@@ -226,7 +232,7 @@ export class GameRoomDO extends DurableObject {
           throw new Error('إجراء غير معروف.');
       }
 
-      await this.persistAndSchedule();
+      await this.broadcastAndSchedule(forcePersist);
     } catch (err) {
       ws.send(JSON.stringify({ type: 'error', message: err.message || 'حدث خطأ غير متوقع.' }));
     }
@@ -238,17 +244,20 @@ export class GameRoomDO extends DurableObject {
     const player = this.room.getPlayer(meta.playerId);
     if (player) {
       player.connected = false;
-      await this.persistAndSchedule();
+      player.vx = 0;
+      player.vy = 0;
+      await this.broadcastAndSchedule(true);
     }
   }
 
   async alarm() {
     if (!this.room) return;
-    this.room.tickTimers();
-    if (needsBotAction(this.room)) {
-      runBotAction(this.room);
-    }
-    await this.persistAndSchedule();
+    const now = Date.now();
+    const prevPhase = this.room.phase;
+    runBotsTick(this.room, now);
+    this.room.tick(now);
+    const phaseChanged = this.room.phase !== prevPhase;
+    await this.broadcastAndSchedule(phaseChanged);
   }
 }
 
@@ -259,18 +268,23 @@ export default {
     if (url.pathname === '/api/catalog') {
       return Response.json(
         {
+          world: { width: WORLD_WIDTH, height: WORLD_HEIGHT, radius: PLAYER_RADIUS },
           rooms: ROOMS,
-          characters: CHARACTERS,
-          cards: CARD_DEFINITIONS,
+          walls: WALLS,
+          doors: DOORS,
+          vents: VENTS,
+          stations: STATIONS,
+          tasks: TASKS,
+          figurines: FIGURINES,
           emotes: QUICK_EMOTES
         },
-        { headers: { 'Cache-Control': 'public, max-age=300' } }
+        { headers: { 'Cache-Control': 'public, max-age=60' } }
       );
     }
 
     if (url.pathname === '/api/assets-manifest') {
       return Response.json(assetManifest, {
-        headers: { 'Cache-Control': 'public, max-age=300' }
+        headers: { 'Cache-Control': 'public, max-age=60' }
       });
     }
 
@@ -280,18 +294,14 @@ export default {
         const stub = ctx.exports.GameRoomDO.getByName(roomCode);
         const check = await stub.fetch('https://do.internal/internal/exists');
         const { exists } = await check.json();
-        if (!exists) {
-          return Response.json({ roomCode });
-        }
+        if (!exists) return Response.json({ roomCode });
       }
       return Response.json({ roomCode: randomCode() });
     }
 
     if (url.pathname === '/ws') {
       const roomCode = (url.searchParams.get('room') || '').trim().toUpperCase();
-      if (!roomCode) {
-        return new Response('Missing room code', { status: 400 });
-      }
+      if (!roomCode) return new Response('Missing room code', { status: 400 });
       const stub = ctx.exports.GameRoomDO.getByName(roomCode);
       return stub.fetch(request);
     }

@@ -4,13 +4,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
-  CARD_DEFINITIONS,
-  CHARACTERS,
+  DOORS,
+  FIGURINES,
+  PLAYER_RADIUS,
   QUICK_EMOTES,
-  ROOMS
+  ROOMS,
+  STATIONS,
+  TASKS,
+  VENTS,
+  WALLS,
+  WORLD_HEIGHT,
+  WORLD_WIDTH
 } from './game/constants.js';
 import { GameRoom } from './game/engine.js';
-import { runBotAction } from './game/bots.js';
+import { runBotsTick } from './game/bots.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../public');
@@ -46,32 +53,15 @@ function findImageInDir(dirPath, baseName) {
 export function scanAssetsManifest() {
   const manifest = {
     board: findImageInDir(path.join(ASSETS_DIR, 'board'), 'palace-map'),
-    cardBack: findImageInDir(path.join(ASSETS_DIR, 'cards'), 'card-back'),
-    frames: {
-      blue: findImageInDir(path.join(ASSETS_DIR, 'cards', 'frames'), 'blue'),
-      gold: findImageInDir(path.join(ASSETS_DIR, 'cards', 'frames'), 'gold'),
-      purple: findImageInDir(path.join(ASSETS_DIR, 'cards', 'frames'), 'purple'),
-      red: findImageInDir(path.join(ASSETS_DIR, 'cards', 'frames'), 'red')
-    },
-    cardArt: {},
-    characters: {},
+    figurines: {},
     ui: {
       jesterBadge: findImageInDir(path.join(ASSETS_DIR, 'ui'), 'jester-badge'),
       replayBanner: findImageInDir(path.join(ASSETS_DIR, 'ui'), 'replay-banner')
     }
   };
 
-  for (const card of CARD_DEFINITIONS) {
-    const art = findImageInDir(path.join(ASSETS_DIR, 'cards', 'art'), card.id);
-    if (art) manifest.cardArt[card.id] = art;
-  }
-
-  for (const char of CHARACTERS) {
-    const charDir = path.join(ASSETS_DIR, 'characters');
-    manifest.characters[char.id] = {
-      portrait: findImageInDir(charDir, `${char.id}_portrait`),
-      token: findImageInDir(charDir, `${char.id}_token`)
-    };
+  for (const fig of FIGURINES) {
+    manifest.figurines[fig.id] = findImageInDir(path.join(ASSETS_DIR, 'figurines'), fig.id);
   }
 
   return manifest;
@@ -91,8 +81,8 @@ function generateRoomCode(existingRooms) {
 
 export function createAppServer() {
   const rooms = new Map();
-  const roomMeta = new Map(); // code -> { nextBotAt, lastActiveAt }
-  const clientSessions = new WeakMap(); // ws -> { roomCode, playerId }
+  const roomMeta = new Map(); // code -> { lastActiveAt, lastBroadcastAt }
+  const clientSessions = new WeakMap();
 
   const server = http.createServer((req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -102,9 +92,14 @@ export function createAppServer() {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(
         JSON.stringify({
+          world: { width: WORLD_WIDTH, height: WORLD_HEIGHT, radius: PLAYER_RADIUS },
           rooms: ROOMS,
-          characters: CHARACTERS,
-          cards: CARD_DEFINITIONS,
+          walls: WALLS,
+          doors: DOORS,
+          vents: VENTS,
+          stations: STATIONS,
+          tasks: TASKS,
+          figurines: FIGURINES,
           emotes: QUICK_EMOTES
         })
       );
@@ -161,7 +156,10 @@ export function createAppServer() {
     const room = rooms.get(roomCode);
     if (!room) return;
     const meta = roomMeta.get(roomCode);
-    if (meta) meta.lastActiveAt = Date.now();
+    if (meta) {
+      meta.lastActiveAt = Date.now();
+      meta.lastBroadcastAt = Date.now();
+    }
 
     for (const client of wss.clients) {
       const session = clientSessions.get(client);
@@ -171,13 +169,6 @@ export function createAppServer() {
           state: room.getStateForPlayer(session.playerId)
         });
       }
-    }
-  }
-
-  function scheduleBotPace(roomCode, delayMs = 950) {
-    const meta = roomMeta.get(roomCode);
-    if (meta) {
-      meta.nextBotAt = Date.now() + delayMs;
     }
   }
 
@@ -200,7 +191,7 @@ export function createAppServer() {
           const room = new GameRoom(code, msg.playerName, msg.token || null);
           const host = room.players[0];
           rooms.set(code, room);
-          roomMeta.set(code, { nextBotAt: 0, lastActiveAt: Date.now() });
+          roomMeta.set(code, { lastActiveAt: Date.now(), lastBroadcastAt: 0 });
           clientSessions.set(ws, { roomCode: code, playerId: host.id });
 
           sendJson(ws, {
@@ -219,8 +210,6 @@ export function createAppServer() {
           if (!room) {
             throw new Error(`لم يتم العثور على غرفة بالكود "${code}".`);
           }
-
-          // إعادة اتصال لاعب موجود عبر الرمز السري
           let player = msg.token ? room.players.find((p) => p.token === msg.token) : null;
           if (player) {
             player.connected = true;
@@ -245,10 +234,11 @@ export function createAppServer() {
         if (!room) throw new Error('الغرفة لم تعد موجودة.');
 
         const pid = session.playerId;
+        let skipImmediateBroadcast = false;
 
         switch (msg.type) {
-          case 'select_character':
-            room.selectCharacter(pid, msg.characterId);
+          case 'select_figurine':
+            room.selectFigurine(pid, msg.figurineId);
             break;
           case 'update_settings':
             room.updateSettings(pid, msg.settings || {});
@@ -263,32 +253,40 @@ export function createAppServer() {
             break;
           case 'start_game':
             room.startGame(pid);
-            scheduleBotPace(room.code, 1000);
             break;
-          case 'free_move':
-            room.freeMove(pid, msg.roomId);
+          case 'move':
+            room.setVelocity(pid, Number(msg.vx) || 0, Number(msg.vy) || 0);
+            skipImmediateBroadcast = true;
             break;
-          case 'detective_inspect':
-            room.detectiveInspect(pid, msg.roomId);
+          case 'complete_task':
+            room.completeTask(pid, msg.taskId);
             break;
-          case 'play_card':
-            room.playCard(pid, msg.cardUid, {
-              targetPlayerId: msg.targetPlayerId || null,
-              targetRoomId: msg.targetRoomId || null
-            });
-            scheduleBotPace(room.code, 900);
+          case 'strike':
+            room.strikePlayer(pid, msg.targetId || null);
             break;
-          case 'respond_reaction':
-            room.respondReaction(pid, Boolean(msg.counter));
-            scheduleBotPace(room.code, 700);
+          case 'use_vent':
+            room.useVent(pid);
+            break;
+          case 'sabotage':
+            room.triggerSabotage(pid, msg.kind);
+            break;
+          case 'fix_lights':
+            room.fixLights(pid);
+            break;
+          case 'read_ledger':
+            room.readLedger(pid);
+            break;
+          case 'detective_scan':
+            room.detectiveScan(pid, msg.targetId || null);
+            break;
+          case 'report_or_bell':
+            room.reportOrBell(pid);
+            break;
+          case 'meeting_chat':
+            room.sendMeetingChat(pid, msg.text);
             break;
           case 'cast_vote':
             room.castVote(pid, msg.suspectId);
-            scheduleBotPace(room.code, 650);
-            break;
-          case 'end_turn':
-            room.endTurn(pid);
-            scheduleBotPace(room.code, 900);
             break;
           case 'send_emote':
             room.sendEmote(pid, msg.emoteId);
@@ -300,7 +298,9 @@ export function createAppServer() {
             throw new Error('إجراء غير معروف.');
         }
 
-        broadcastRoomState(room.code);
+        if (!skipImmediateBroadcast) {
+          broadcastRoomState(room.code);
+        }
       } catch (err) {
         sendJson(ws, { type: 'error', message: err.message || 'حدث خطأ غير متوقع.' });
       }
@@ -314,6 +314,8 @@ export function createAppServer() {
       const player = room.getPlayer(session.playerId);
       if (player) {
         player.connected = false;
+        player.vx = 0;
+        player.vy = 0;
         broadcastRoomState(room.code);
       }
     });
@@ -323,38 +325,20 @@ export function createAppServer() {
     const now = Date.now();
     for (const [code, room] of rooms.entries()) {
       const meta = roomMeta.get(code);
-      let changed = room.tickTimers();
+      const botActed = runBotsTick(room, now);
+      const ticked = room.tick(now);
 
-      if (meta && now >= meta.nextBotAt) {
-        const needsBot =
-          (room.phase === 'playing' && room.getCurrentPlayer()?.isBot) ||
-          (room.phase === 'reaction' && room.pendingReaction?.eligibleIds.some((id) => {
-            const p = room.getPlayer(id);
-            return p && p.isBot && !room.pendingReaction.passedIds.includes(id);
-          })) ||
-          (room.phase === 'voting' && room.players.some((p) => p.isBot && !p.silencedAccomplice && !room.voting?.votes[p.id]));
-
-        if (needsBot) {
-          const acted = runBotAction(room);
-          if (acted) {
-            changed = true;
-            scheduleBotPace(code, 1000);
-          }
-        }
-      }
-
-      if (changed) {
+      if (botActed || ticked || (room.phase === 'playing' && meta && now - meta.lastBroadcastAt > 350)) {
         broadcastRoomState(code);
       }
 
-      // حذف الغرف الخاملة أكثر من 30 دقيقة
       const anyConnectedHuman = room.players.some((p) => !p.isBot && p.connected);
       if (!anyConnectedHuman && meta && now - meta.lastActiveAt > 30 * 60 * 1000) {
         rooms.delete(code);
         roomMeta.delete(code);
       }
     }
-  }, 450);
+  }, 80);
 
   server.on('close', () => {
     clearInterval(interval);
@@ -369,6 +353,6 @@ if (isMain) {
   const PORT = Number(process.env.PORT) || 3000;
   const { server } = createAppServer();
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`\n🕯️ مأدبة الظلال — الخادم يعمل الآن على:\n   http://localhost:${PORT}\n`);
+    console.log(`\n🕯️ مأدبة الظلال (النسخة الحية) — يعمل على:\n   http://localhost:${PORT}\n`);
   });
 }
