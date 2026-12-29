@@ -251,7 +251,13 @@ input, select {
   overflow: hidden;
   font-size: 1.25rem;
 }
-.fig-badge img, .fig-badge svg { width: 84%; height: 84%; object-fit: contain; }
+.fig-badge img, .fig-badge svg { width: 88%; height: 88%; object-fit: contain; transition: transform 0.2s ease; }
+.char-card:hover:not(.taken) .fig-badge svg { transform: scale(1.08) rotate(-4deg); }
+.char-card.selected .fig-badge svg { animation: figIdle 1.2s ease-in-out infinite; }
+@keyframes figIdle {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-2.5px) rotate(3deg); }
+}
 
 .settings-box {
   margin-top: 6px;

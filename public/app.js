@@ -1,7 +1,10 @@
+import { drawAnimatedFigurine, figurineSvg, ParticleSystem } from './figurines.js?v=live2';
+
 const state = {
   catalog: null,
   assets: null,
   images: {},
+  particles: new ParticleSystem(),
   ws: null,
   session: {
     roomCode: null,
@@ -97,35 +100,10 @@ function getFigurine(figId) {
   return state.catalog.figurines.find((f) => f.id === figId) || state.catalog.figurines[0];
 }
 
-function figurineSvg(figId) {
-  const f = getFigurine(figId);
-  const c = f.color;
-  const ink = '#1a1612';
-  switch (figId) {
-    case 'tophat':
-      return `<svg viewBox="0 0 64 64"><ellipse cx="32" cy="48" rx="22" ry="6" fill="${c}" stroke="${ink}" stroke-width="3"/><rect x="18" y="16" width="28" height="30" rx="3" fill="${ink}"/><rect x="18" y="38" width="28" height="6" fill="${c}"/><path d="M18 52 Q26 47 32 52 Q38 47 46 52" fill="none" stroke="#fffdf5" stroke-width="3" stroke-linecap="round"/></svg>`;
-    case 'scottie':
-      return `<svg viewBox="0 0 64 64"><path d="M16 44 L16 28 L24 22 L28 14 L34 20 L46 22 L50 30 L42 36 L44 48 L36 48 L36 40 L24 40 L24 48 L16 48 Z" fill="${c}" stroke="${ink}" stroke-width="3"/><circle cx="38" cy="25" r="2.2" fill="#fffdf5"/><rect x="26" y="11" width="12" height="5" rx="2" fill="#e9b949" stroke="${ink}" stroke-width="2"/></svg>`;
-    case 'roadster':
-      return `<svg viewBox="0 0 64 64"><path d="M10 38 L16 24 L42 24 L54 34 L54 44 L10 44 Z" fill="${c}" stroke="${ink}" stroke-width="3"/><rect x="22" y="26" width="14" height="8" fill="#f3ebd4" stroke="${ink}" stroke-width="2"/><circle cx="20" cy="46" r="7" fill="#1a1612" stroke="#f0c659" stroke-width="2.5"/><circle cx="44" cy="46" r="7" fill="#1a1612" stroke="#f0c659" stroke-width="2.5"/></svg>`;
-    case 'pocketwatch':
-      return `<svg viewBox="0 0 64 64"><rect x="27" y="6" width="10" height="7" rx="2" fill="${c}" stroke="${ink}" stroke-width="2.5"/><circle cx="32" cy="34" r="20" fill="${c}" stroke="${ink}" stroke-width="3"/><circle cx="32" cy="34" r="14" fill="#fffdf5" stroke="${ink}" stroke-width="2"/><line x1="32" y1="34" x2="32" y2="23" stroke="${ink}" stroke-width="3" stroke-linecap="round"/><line x1="32" y1="34" x2="41" y2="37" stroke="#c84632" stroke-width="2.5" stroke-linecap="round"/></svg>`;
-    case 'battleship':
-      return `<svg viewBox="0 0 64 64"><path d="M8 38 L56 38 L48 50 L16 50 Z" fill="${c}" stroke="${ink}" stroke-width="3"/><rect x="20" y="26" width="22" height="12" fill="#f3ebd4" stroke="${ink}" stroke-width="2.5"/><rect x="26" y="16" width="8" height="10" fill="#c84632" stroke="${ink}" stroke-width="2.5"/></svg>`;
-    case 'thimble':
-      return `<svg viewBox="0 0 64 64"><path d="M18 48 L22 18 Q32 10 42 18 L46 48 Z" fill="${c}" stroke="${ink}" stroke-width="3"/><path d="M24 26 H40 M23 34 H41" stroke="#e9b949" stroke-width="2.5"/><circle cx="28" cy="22" r="2" fill="#fffdf5"/><circle cx="36" cy="22" r="2" fill="#fffdf5"/></svg>`;
-    case 'candelabra':
-      return `<svg viewBox="0 0 64 64"><path d="M32 18 V50 M22 50 H42 M18 28 Q18 38 32 38 Q46 38 46 28" fill="none" stroke="${ink}" stroke-width="3.5" stroke-linecap="round"/><circle cx="18" cy="22" r="4" fill="#f0c659" stroke="${ink}" stroke-width="2"/><circle cx="32" cy="14" r="4.5" fill="#c84632" stroke="${ink}" stroke-width="2"/><circle cx="46" cy="22" r="4" fill="#f0c659" stroke="${ink}" stroke-width="2"/></svg>`;
-    case 'vault':
-    default:
-      return `<svg viewBox="0 0 64 64"><rect x="14" y="14" width="36" height="36" rx="4" fill="${c}" stroke="${ink}" stroke-width="3"/><rect x="20" y="20" width="24" height="24" rx="2" fill="#e8dcc0" stroke="${ink}" stroke-width="2"/><circle cx="32" cy="32" r="7" fill="#e9b949" stroke="${ink}" stroke-width="2.5"/><circle cx="32" cy="32" r="2" fill="${ink}"/></svg>`;
-  }
-}
-
 function renderFigurineBadgeHtml(figId) {
   const fig = getFigurine(figId);
   const custom = state.assets?.figurines?.[figId];
-  return `<div class="fig-badge" style="background:${fig.color}22">${custom ? `<img src="${custom}" alt="${esc(fig.name)}" />` : figurineSvg(figId)}</div>`;
+  return `<div class="fig-badge" style="background:${fig.color}22">${custom ? `<img src="${custom}" alt="${esc(fig.name)}" />` : figurineSvg(figId, fig.color)}</div>`;
 }
 
 function sendWs(payload) {
@@ -447,56 +425,12 @@ function updateActionButtons(g) {
 }
 
 /* ====== رسم المجسمات والـ Canvas 60fps ====== */
-function drawMonopolyFigurine(ctx, p, rx, ry, walkPhase, isLocal) {
+function drawMonopolyFigurine(ctx, p, rx, ry, walkPhase, now, isLocal) {
   const fig = getFigurine(p.figurineId);
   const imgUrl = state.assets?.figurines?.[p.figurineId];
   const customImg = imgUrl ? loadImageCached(imgUrl) : null;
 
-  ctx.save();
-  if (!p.alive) ctx.globalAlpha = 0.52;
-
-  const moving = Math.hypot(p.vx || 0, p.vy || 0) > 0.05;
-  const bob = moving ? Math.abs(Math.sin(walkPhase)) * -5 : 0;
-  const tilt = moving ? Math.sin(walkPhase) * 0.12 : 0;
-
-  // ظل المجسم على السجاد
-  ctx.fillStyle = 'rgba(26, 22, 18, 0.28)';
-  ctx.beginPath();
-  ctx.ellipse(rx, ry + 20, 18, 7, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.translate(rx, ry + bob);
-  ctx.rotate(tilt);
-
-  if (customImg && customImg.complete && customImg.naturalWidth > 0) {
-    ctx.beginPath();
-    ctx.arc(0, 0, 22, 0, Math.PI * 2);
-    ctx.fillStyle = '#fffdf5';
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = isLocal ? '#e9b949' : '#1a1612';
-    ctx.stroke();
-    ctx.clip();
-    ctx.drawImage(customImg, -22, -22, 44, 44);
-  } else {
-    // قاعدة مجسم مونوبولي الكرتوني
-    ctx.fillStyle = fig.color;
-    ctx.strokeStyle = '#1a1612';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, 0, 21, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // رسم الشكل المميز للمجسم
-    ctx.fillStyle = '#fffdf5';
-    ctx.font = '22px Cairo, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(fig.icon, 0, 1);
-  }
-
-  ctx.restore();
+  drawAnimatedFigurine(ctx, p, fig, rx, ry, walkPhase, now, isLocal, customImg);
 
   // الاسم فوق الشخصية
   ctx.save();
@@ -508,28 +442,28 @@ function drawMonopolyFigurine(ctx, p, rx, ry, walkPhase, isLocal) {
       ? '#84598e'
       : '#1a1612';
   const tagW = Math.max(54, ctx.measureText(p.name).width + 14);
-  ctx.fillStyle = 'rgba(249, 243, 226, 0.9)';
+  ctx.fillStyle = 'rgba(249, 243, 226, 0.92)';
   ctx.strokeStyle = '#1a1612';
   ctx.lineWidth = 1.6;
-  ctx.fillRect(rx - tagW / 2, ry - 42, tagW, 18);
-  ctx.strokeRect(rx - tagW / 2, ry - 42, tagW, 18);
+  ctx.fillRect(rx - tagW / 2, ry - 46, tagW, 18);
+  ctx.strokeRect(rx - tagW / 2, ry - 46, tagW, 18);
   ctx.fillStyle = nameColor;
-  ctx.fillText(p.name, rx, ry - 32);
+  ctx.fillText(p.name, rx, ry - 36);
 
   // فقاعة تعبير سريع فوق الشخصية
   const emote = state.game?.lastEmotes?.[p.id];
-  if (emote && Date.now() - emote.at < 4000) {
+  if (emote && now - emote.at < 4000) {
     const ew = Math.max(70, ctx.measureText(emote.text).width + 16);
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#1a1612';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(rx - ew / 2, ry - 68, ew, 22, 10);
+    ctx.roundRect(rx - ew / 2, ry - 72, ew, 22, 10);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#1a1612';
     ctx.font = 'bold 11px Cairo, sans-serif';
-    ctx.fillText(emote.text, rx, ry - 56);
+    ctx.fillText(emote.text, rx, ry - 60);
   }
   ctx.restore();
 }
@@ -676,6 +610,7 @@ function gameRenderLoop(ts) {
   // الجثث (الضيوف المُغمى عليهم) ضمن نطاق الرؤية
   for (const b of g.bodies) {
     if (Math.hypot(b.x - myPos.x, b.y - myPos.y) <= visionRadius + 30) {
+      ctx.save();
       ctx.fillStyle = '#e9b2a4';
       ctx.strokeStyle = '#1a1612';
       ctx.lineWidth = 2.5;
@@ -683,18 +618,36 @@ function gameRenderLoop(ts) {
       ctx.ellipse(b.x, b.y, 24, 15, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
+      // نجوم دوارة بأسلوب الكوميكس
+      for (let s = 0; s < 3; s++) {
+        const ang = now * 0.005 + (s * Math.PI * 2) / 3;
+        const sx = b.x + Math.cos(ang) * 18;
+        const sy = b.y - 10 + Math.sin(ang) * 6;
+        ctx.fillStyle = '#f0c659';
+        ctx.font = 'bold 12px Cairo, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('★', sx, sy);
+      }
       ctx.font = 'bold 13px Cairo, sans-serif';
       ctx.fillStyle = '#c84632';
       ctx.textAlign = 'center';
-      ctx.fillText(`💫 ${b.name}`, b.x, b.y - 20);
+      ctx.fillText(b.name, b.x, b.y - 24);
+      ctx.restore();
     }
   }
+
+  state.particles.updateAndDraw(ctx);
 
   // الشخصيات ضمن نطاق الرؤية
   for (const p of g.players) {
     const rp = state.renderPos[p.id] || { x: p.x, y: p.y, walkPhase: 0 };
-    if (p.id === me.id || !me.alive || Math.hypot(rp.x - myPos.x, rp.y - myPos.y) <= visionRadius + 25) {
-      drawMonopolyFigurine(ctx, p, rp.x, rp.y, rp.walkPhase, p.id === me.id);
+    const visible = p.id === me.id || !me.alive || Math.hypot(rp.x - myPos.x, rp.y - myPos.y) <= visionRadius + 25;
+    if (visible) {
+      if (p.alive && Math.hypot(p.vx || 0, p.vy || 0) > 0.1 && Math.random() < 0.25) {
+        const dustColor = p.figurineId === 'candelabra' ? '#f0c659' : p.figurineId === 'battleship' ? '#cbd5d6' : '#f3ebd4';
+        state.particles.spawnDust(rp.x, rp.y, dustColor);
+      }
+      drawMonopolyFigurine(ctx, p, rp.x, rp.y, rp.walkPhase, now, p.id === me.id);
     }
   }
 
